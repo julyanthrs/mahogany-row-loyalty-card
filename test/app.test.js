@@ -149,6 +149,23 @@ test('bookings: no double booking, weekly repeats, limits and past times', async
   assert.match(last.data.error, /8 upcoming/);
 });
 
+test('staff bookings: the week at a glance, walk-ins and who is who', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana');
+  const date = new Date(w.now + 3 * DAY).toISOString().slice(0, 10);
+  await ana.post('/api/bookings', { court: 1, date, hour: 10 });
+  assert.equal((await w.staff.post('/api/staff/bookings', { court: 2, date, hour: 10, name: 'Walk In' })).status, 201);
+  assert.equal((await w.staff.post('/api/staff/bookings', { court: 2, date, hour: 10, name: 'Late' })).status, 409);
+  const s = (await w.staff.get(`/api/staff/bookings?date=${date}`)).data;
+  assert.equal(s.week.length, 7);
+  assert.equal(new Date(s.week[0].date).getUTCDay(), 1, 'weeks start on Monday');
+  assert.deepEqual(s.week.filter((d) => d.booked), [{ date, booked: 2 }]);
+  const [a, b] = s.bookings.sort((x, y) => x.court - y.court);
+  assert.deepEqual([a.name, a.phone, isLook(a.look)], ['Ana', '639170001000', true]);
+  assert.deepEqual([b.name, b.phone, b.look, b.member_id], ['Walk In', null, null, null]);
+  assert.equal((await ana.get(`/api/staff/bookings?date=${date}`)).status, 401);
+});
+
 test('dashboard finds the empty weekday mornings', async (t) => {
   const w = await world(t);
   assert.equal((await w.owner.get('/api/owner/dashboard')).data.quiet, null);

@@ -570,7 +570,8 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const d = req.query.date ? date(req.query.date) : today().date;
     res.json({
       date: d, now: today(), courts: s.courts, open_hour: s.open_hour, close_hour: s.close_hour,
-      bookings: db.all("SELECT b.id, b.court, b.hour, b.member_id, COALESCE(m.name, b.guest_name) name FROM bookings b LEFT JOIN members m ON m.id = b.member_id WHERE b.date = ? AND b.status = 'active'", d),
+      week: Array.from({ length: 7 }, (_, i) => addDays(monday(d), i)).map((x) => ({ date: x, booked: db.get("SELECT COUNT(*) n FROM bookings WHERE date = ? AND status = 'active'", x).n })),
+      bookings: db.all("SELECT b.id, b.court, b.hour, b.member_id, m.look, m.phone, COALESCE(m.name, b.guest_name) name FROM bookings b LEFT JOIN members m ON m.id = b.member_id WHERE b.date = ? AND b.status = 'active'", d),
     });
   });
   app.post('/api/staff/bookings', asStaff, (req, res) => {

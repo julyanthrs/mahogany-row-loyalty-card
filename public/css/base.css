@@ -128,3 +128,12 @@ dialog.sheet form { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
 .clayme { position: relative; display: block; aspect-ratio: 260/284; } .clayme img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .seg { display: flex; gap: 4px; padding: 6px; border-radius: 26px 23px 27px 23px; background: #dfc6b1; box-shadow: var(--well); overflow-x: auto; scrollbar-width: none; }
 .seg button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; border-radius: 20px 18px 21px 18px; font-weight: 700; font-size: 15px; color: var(--soft); } .seg button[aria-pressed=true] { background: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); }
+
+/* a week of days, and the parts of a day */
+.month { display: flex; align-items: center; justify-content: space-between; font-size: 17px; }
+.arrow { width: 48px; height: 44px; display: grid; place-items: center; border-radius: 18px 16px 19px 16px; background: var(--cream); box-shadow: var(--clay); transition: transform .3s var(--boing); } .arrow svg { width: 22px; } .arrow:active:not(:disabled) { transform: scale(.92); } .arrow:disabled { box-shadow: var(--well); background: #e3cdb9; color: #65412f73; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0 -8px; }
+.day { position: relative; min-height: 68px; border-radius: 20px 17px 21px 17px; display: grid; align-content: center; justify-items: center; gap: 3px; line-height: 1.2; transition: transform .35s var(--boing); }
+.day small { font-size: 14px; font-weight: 600; color: var(--soft); letter-spacing: -.02em; } .day b { font-size: 20px; } .day img { position: absolute; bottom: -7px; width: 20px; }
+.day[aria-pressed=true] { background: var(--grain), var(--forest); background-blend-mode: soft-light; color: var(--pale); box-shadow: var(--clay-dark); } .day[aria-pressed=true] small { color: inherit; } .day:disabled { opacity: .4; }
+.parts button { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 4px; line-height: 1.25; } .parts small { display: block; font-size: 14px; font-weight: 600; opacity: .9; }

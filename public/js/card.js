@@ -1,6 +1,6 @@
 import { avatar } from './looks.js';
 import { dressUp } from './dress.js';
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, prizeArt, rally, scene, stampHalves, pellets, passwordField, tel, dialog } from './ui.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, PARTS, arrow, ago, dayList, times, plural, brand, prizeArt, rally, scene, stampHalves, pellets, passwordField, tel, dialog } from './ui.js';
 
 let me;
 let tab = 'card';
@@ -72,7 +72,6 @@ function flip() {
 
 // ---- Book ----
 let slots;
-const PARTS = [['Morning', 0, 12], ['Afternoon', 12, 17], ['Evening', 17, 24]];
 let week = 0; // which seven days are showing, counted from today
 let part = null; // the part of the day they picked; until then, the first one with an open court
 async function drawBook() {
@@ -90,7 +89,7 @@ function paintBook() {
   const months = [...new Set([days[0], days[6]].map((d) => day(d, { month: 'long' })))].join(' – ');
   const mine = new Set(me.bookings.map((b) => b.date));
   const dayKey = (d) => `<button class="day" data-day="${d}" aria-pressed="${d === s.date}" aria-label="${day(d, { weekday: 'long', month: 'long', day: 'numeric' })}${mine.has(d) ? ', you have a game' : ''}" ${d > s.last_date ? 'disabled' : ''}><small>${d === s.now.date ? 'Today' : day(d, { weekday: 'short' })}</small><b>${day(d, { day: 'numeric' })}</b>${mine.has(d) ? '<img src="/art/ball-s.webp" alt="">' : ''}</button>`;
-  const arrow = (to, label, path) => `<button class="arrow" data-week="${to}" aria-label="${label}" ${to < 0 || addDays(s.now.date, to * 7) > s.last_date ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg></button>`;
+  const go = (to, label) => arrow(`data-week="${to}"`, label, to < week, to < 0 || addDays(s.now.date, to * 7) > s.last_date);
 
   const p = me.promo;
   const dow = new Date(`${s.date}T00:00:00Z`).getUTCDay() || 7;
@@ -109,7 +108,7 @@ function paintBook() {
 
   pane('book').innerHTML = `<div class="title top"><h1>Book a court</h1><img src="/art/calendar.webp" alt=""></div>
     <section class="slab book">${step(1, 'Pick a day')}
-      <div class="month">${arrow(week - 1, 'Earlier days', 'M15 5l-7 7 7 7')}<b aria-live="polite">${months}</b>${arrow(week + 1, 'Later days', 'M9 5l7 7-7 7')}</div>
+      <div class="month">${go(week - 1, 'Earlier days')}<b aria-live="polite">${months}</b>${go(week + 1, 'Later days')}</div>
       <div class="week" role="group" aria-label="Day">${days.map(dayKey).join('')}</div></section>
     <section class="slab book">${step(2, 'Pick a time', `<span class="muted">${day(s.date)}</span>`)}
       ${now ? `<div class="seg parts" role="group" aria-label="Part of the day">${parts.map((x) => `<button data-part="${x.name}" class="${x.open ? '' : 'none'}" aria-pressed="${x === now}">${x.name}<small>${x.open ? plural(x.open, 'time') : x.past ? 'Passed' : 'Full'}</small></button>`).join('')}</div>

@@ -48,6 +48,8 @@ export async function busy(btn, fn) {
 export const hour = (h) => `${h % 12 || 12} ${h % 24 < 12 ? 'AM' : 'PM'}`;
 const utc = (d) => new Date(`${d}T00:00:00Z`);
 export const day = (d, o = { weekday: 'short', month: 'short', day: 'numeric' }) => utc(d).toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
+export const PARTS = [['Morning', 0, 12], ['Afternoon', 12, 17], ['Evening', 17, 24]];
+export const arrow = (data, label, back, off = false) => `<button class="arrow" ${data} aria-label="${label}" ${off ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${back ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg></button>`;
 export const addDays = (d, n) => { const x = utc(d); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 export function ago(ms) {
   const m = Math.round((Date.now() - ms) / 60e3);

@@ -1,11 +1,13 @@
 import { avatar } from './looks.js';
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, prizeArt, stampHalves, pellets, tel, dialog } from './ui.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, PARTS, arrow, ago, dayList, times, plural, brand, prizeArt, stampHalves, pellets, tel, dialog } from './ui.js';
 
 const app = $('#app');
 let session;
 let tab;
 let member;
 let sheetDate;
+let sheet; // the day of bookings on screen
+let sheetPart; // on phones: which part of the day shows
 let week;
 
 async function start() {
@@ -15,7 +17,7 @@ async function start() {
   document.title = `${session.business_name} counter`;
   if (!session.role) return login();
   const tabs = [['counter', 'Counter'], ['bookings', 'Bookings'], ...(session.role === 'owner' ? [['dashboard', 'Dashboard'], ['settings', 'Settings']] : [])];
-  app.innerHTML = `<div class="shell"><div class="bar slab dark">${brand(session.business_name)}<nav aria-label="Main">${tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('')}</nav><button class="linkish" data-do="logout">Log out</button></div><main id="view"></main></div>`;
+  app.innerHTML = `<div class="shell"><div class="bar slab dark">${brand(session.business_name)}<nav aria-label="Main">${tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('')}</nav><button class="linkish out" data-do="logout">Log out</button></div><main id="view"></main></div>`;
   const want = location.hash.slice(1);
   await show(tabs.some((t) => t[0] === want) ? want : 'counter');
 }
@@ -130,30 +132,60 @@ async function stamp(force) {
 
 // ---- Bookings ----
 async function bookings() {
-  const s = await api(`/api/staff/bookings${sheetDate ? `?date=${sheetDate}` : ''}`);
+  const want = sheetDate;
+  const s = await api(`/api/staff/bookings${want ? `?date=${want}` : ''}`);
+  if (want !== sheetDate || tab !== 'bookings') return; // they already moved on
+  sheet = s;
   sheetDate = s.date;
-  const map = new Map(s.bookings.map((b) => [`${b.court}-${b.hour}`, b]));
+  const today = s.date === s.now.date;
+  const slots = s.courts * (s.close_hour - s.open_hour);
+  const gone = (h) => s.date < s.now.date || (today && h < s.now.hour);
+  const at = new Map(s.bookings.map((b) => [`${b.court}-${b.hour}`, b]));
   const courts = Array.from({ length: s.courts }, (_, i) => i + 1);
-  let rows = '';
-  for (let h = s.open_hour; h < s.close_hour; h++) {
-    const past = s.date < s.now.date || (s.date === s.now.date && h < s.now.hour);
-    rows += `<tr><th scope="row">${hour(h)}</th>${courts.map((c) => {
-      const b = map.get(`${c}-${h}`);
-      return `<td>${b ? `<button class="has" data-booking="${b.id}" data-name="${esc(b.name)}" data-member="${b.member_id ?? ''}" data-when="Court ${c}, ${day(s.date)}, ${hour(h)}" ${past ? 'data-past="1"' : ''}>${esc(b.name)}</button>` : `<button class="free" data-free="${c}-${h}" ${past ? 'disabled' : ''} aria-label="Book court ${c}, ${hour(h)}">${past ? '–' : 'Open'}</button>`}</td>`;
-    }).join('')}</tr>`;
-  }
-  $('#view').innerHTML = `<div class="stack"><div class="daynav"><h1>${day(s.date, { weekday: 'long', month: 'long', day: 'numeric' })}</h1><button class="btn small" data-shift="-1" aria-label="Previous day">←</button><input type="date" value="${s.date}" aria-label="Date"><button class="btn small" data-shift="1" aria-label="Next day">→</button></div>
-    <div class="slab table"><table class="sheet" style="--n:${s.courts}"><thead><tr><th></th>${courts.map((c) => `<th scope="col">Court ${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
-  $('.daynav input').addEventListener('change', (e) => { if (e.target.value) { sheetDate = e.target.value; busy(null, bookings); } });
+  const cell = (c, h, past) => {
+    const b = at.get(`${c}-${h}`);
+    if (!b) return `<td><button class="free" data-free="${c}-${h}" ${past ? 'disabled' : ''} aria-label="${past ? `Court ${c}, ${hour(h)}, not used` : `Book court ${c}, ${hour(h)}`}">${past ? '' : '+'}</button></td>`;
+    const [first, ...rest] = b.name.split(' ');
+    return `<td><button class="has ${b.member_id ? '' : 'guest'} ${past ? 'past' : ''}" data-booking="${b.id}" aria-label="${esc(b.name)}, court ${c}, ${hour(h)}${b.member_id ? '' : ', walk-in'}"><span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><span class="who-in"><b>${esc(first)}</b> <span class="last">${esc(rest.join(' '))}</span>${rest.length ? `<span class="initial">${esc(rest.at(-1)[0])}.</span>` : ''}</span></button></td>`;
+  };
+  const parts = PARTS.map(([name, a, z]) => ({ name, from: Math.max(a, s.open_hour), to: Math.min(z, s.close_hour) })).filter((p) => p.from < p.to)
+    .map((p) => ({ ...p, booked: s.bookings.filter((b) => b.hour >= p.from && b.hour < p.to).length, all: s.courts * (p.to - p.from) }));
+  const showing = parts.find((p) => p.name === sheetPart) || (today && parts.find((p) => s.now.hour < p.to)) || parts[0];
+  const body = (p) => `<tbody data-in="${p.name}" class="${p === showing ? '' : 'offpart'}"><tr class="part"><th scope="colgroup" colspan="${s.courts + 1}"><span>${p.name}<small>${p.booked} of ${p.all} booked</small></span></th></tr>${Array.from({ length: p.to - p.from }, (_, i) => {
+    const h = p.from + i;
+    return `<tr class="${today && h === s.now.hour ? 'now' : ''} ${courts.some((c) => at.has(`${c}-${h}`)) ? '' : 'lean'}"><th scope="row"><span>${hour(h)}</span></th>${courts.map((c) => cell(c, h, gone(h))).join('')}</tr>`;
+  }).join('')}</tbody>`;
+  const dayKey = ({ date: d, booked }) => `<button class="day" data-goto="${d}" aria-pressed="${d === s.date}" aria-label="${day(d, { weekday: 'long', month: 'long', day: 'numeric' })}, ${booked} of ${slots} booked"><small>${d === s.now.date ? 'Today' : day(d, { weekday: 'short' })}</small><b>${day(d, { day: 'numeric' })}</b><span class="full" style="--f:${Math.min(100, Math.round(booked / slots * 100))}%"></span></button>`;
+  const open = Array.from({ length: s.close_hour - s.open_hour }, (_, i) => s.open_hour + i).filter((h) => !gone(h)).reduce((n, h) => n + courts.filter((c) => !at.has(`${c}-${h}`)).length, 0);
+  const left = $('.table')?.scrollLeft || 0;
+  $('#view').innerHTML = `<div class="stack"><section class="slab daybar">
+      <div class="month">${arrow('data-shift="-7"', 'Previous week', true)}<h1>${day(s.date, { weekday: 'long', month: 'long', day: 'numeric' })}</h1>${arrow('data-shift="7"', 'Next week', false)}</div>
+      <div class="jump"><button class="btn small" data-goto="${s.now.date}" ${today ? 'disabled' : ''}>Today</button><input type="date" value="${s.date}" aria-label="Go to a date"></div>
+      <div class="week" role="group" aria-label="Day">${s.week.map(dayKey).join('')}</div></section>
+    <section class="slab sheetbox"><div class="tally"><p><b>${s.bookings.length}</b> booked<b>${open}</b> ${today ? 'still open' : 'open'}</p><ul aria-label="Colors"><li class="k-has">Has a card</li><li class="k-guest">Walk-in</li><li class="k-free">Open</li></ul></div>
+      <div class="seg parts" role="group" aria-label="Part of the day">${parts.map((p) => `<button data-sheetpart="${p.name}" aria-pressed="${p === showing}">${p.name}<small>${p.booked} booked</small></button>`).join('')}</div>
+      <div class="table"><table class="sheet" style="--n:${s.courts}"><thead><tr><td></td>${courts.map((c) => `<th scope="col">Court ${c}</th>`).join('')}</tr></thead>${parts.map(body).join('')}</table></div></section></div>`;
+  $('.table').scrollLeft = left;
+  $('.jump input').addEventListener('change', (e) => { if (e.target.value) goTo(e.target.value); });
 }
+function goTo(date, focus) {
+  sheetDate = date;
+  sheetPart = undefined;
+  busy(null, async () => { await bookings(); if (focus) $(focus)?.focus({ preventScroll: true }); });
+}
+const whenLine = (c, h) => `<p class="muted">${day(sheet.date, { weekday: 'long', month: 'long', day: 'numeric' })}<br>${hour(h)} to ${hour(h + 1)}, Court ${c}</p>`;
 function walkIn(c, h) {
-  dialog(`<h2>Court ${c}, ${hour(h)}</h2><label class="field"><span>Name</span><input name="name" maxlength="60" required autofocus></label><div class="actions"><button type="button" class="btn" data-close>Back</button><button type="submit" class="btn go">Book</button></div>`,
-    async (f) => { try { await api('/api/staff/bookings', { court: c, hour: h, date: sheetDate, name: f.get('name') }); toast('Booked.'); } finally { await bookings(); } });
+  const date = sheet.date;
+  dialog(`<div><h2>Book a walk-in</h2>${whenLine(c, h)}</div><label class="field"><span>Name</span><input name="name" maxlength="60" autocomplete="off" required autofocus></label><div class="actions"><button type="button" class="btn" data-close>Back</button><button type="submit" class="btn go">Book court ${c}</button></div>`,
+    async (f) => { try { await api('/api/staff/bookings', { court: c, hour: h, date, name: f.get('name') }); toast('Booked.'); } finally { await bookings(); } });
 }
-function bookingMenu(d) {
-  dialog(`<h2>${esc(d.name)}</h2><p>${esc(d.when)}</p><div class="actions">${d.member ? '<button type="button" class="btn" data-card>Open card</button>' : '<button type="button" class="btn" data-close>Back</button>'}${d.past ? '' : '<button type="submit" class="btn warn">Cancel booking</button>'}</div>`,
-    async () => { await api(`/api/staff/bookings/${d.booking}/cancel`, {}); await bookings(); toast('Booking cancelled.'); })
-    .querySelector('[data-card]')?.addEventListener('click', (e) => { e.target.closest('dialog').close(); busy(null, async () => { await show('counter'); await openMember(`/api/staff/members/${d.member}`); }); });
+function bookingMenu(id) {
+  const b = sheet.bookings.find((x) => x.id === id);
+  const past = sheet.date < sheet.now.date || (sheet.date === sheet.now.date && b.hour < sheet.now.hour);
+  dialog(`<div class="who"><span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><div><h2>${esc(b.name)}</h2><p class="muted">${b.phone ? `<a href="tel:+${esc(b.phone)}">${esc(tel(b.phone))}</a>` : 'Walk-in'}</p></div></div>${whenLine(b.court, b.hour)}
+    <div class="actions">${b.member_id ? '<button type="button" class="btn deep" data-card>Open card</button>' : ''}${past ? '' : '<button type="submit" class="btn rosy">Cancel booking</button>'}</div><button type="button" class="linkish" data-close>Back</button>`,
+  async () => { await api(`/api/staff/bookings/${b.id}/cancel`, {}); await bookings(); toast('Booking cancelled.'); })
+    .querySelector('[data-card]')?.addEventListener('click', (e) => { e.target.closest('dialog').close(); busy(null, async () => { await show('counter'); await openMember(`/api/staff/members/${b.member_id}`); }); });
 }
 
 // ---- Dashboard ----
@@ -201,13 +233,13 @@ async function settings() {
   const num = (k, label, min, max, help = '') => `<label class="field"><span>${label}</span><input type="number" name="${k}" min="${min}" max="${max}" value="${s[k]}" required>${help ? `<small>${help}</small>` : ''}</label>`;
   const hrs = (k, label, a, b) => `<label class="field"><span>${label}</span><select name="${k}">${Array.from({ length: b - a + 1 }, (_, i) => a + i).map((h) => `<option value="${h}" ${h === s[k] ? 'selected' : ''}>${h === 24 ? 'Midnight' : hour(h)}</option>`).join('')}</select></label>`;
   $('#view').innerHTML = `<form class="stack" id="settings" style="max-width:720px"><div class="daynav"><h1>Settings</h1><a class="btn small" href="/poster">Print counter poster</a></div>
-    <section class="slab box"><h2>Card and rewards</h2><div class="two"><label class="field"><span>Business name</span><input name="business_name" maxlength="40" value="${esc(s.business_name)}" required></label>${num('card_size', 'Stamps per card', 3, 20)}${num('cooldown_hours', 'Hours between stamps', 0, 72, 'Stops one visit from being stamped twice.')}</div>
+    <section class="slab box"><h2>Card and rewards</h2><label class="field"><span>Business name</span><input name="business_name" maxlength="40" value="${esc(s.business_name)}" required></label><div class="two nums">${num('card_size', 'Stamps per card', 3, 20)}${num('cooldown_hours', 'Hours between stamps', 0, 72, 'Stops one visit from being stamped twice.')}</div>
       <div class="stack" style="gap:10px" id="rewards">${s.rewards.map(rewardRow).join('')}</div><button type="button" class="btn small" data-do="addrow" style="justify-self:start">Add a reward</button></section>
-    <section class="slab box"><h2>Courts and hours</h2><div class="two">${num('courts', 'Courts', 1, 20)}${num('players', 'Players per game', 2, 12)}${hrs('open_hour', 'Opens', 0, 23)}${hrs('close_hour', 'Closes', 1, 24)}${num('max_upcoming', 'Games one person can hold', 1, 50)}<label class="field"><span>Time zone</span><input name="timezone" value="${esc(s.timezone)}" required></label></div></section>
+    <section class="slab box"><h2>Courts and hours</h2><div class="two nums">${num('courts', 'Courts', 1, 20)}${num('players', 'Players per game', 2, 12)}${hrs('open_hour', 'Opens', 0, 23)}${hrs('close_hour', 'Closes', 1, 24)}${num('max_upcoming', 'Games one person can hold', 1, 50)}<label class="field"><span>Time zone</span><input name="timezone" value="${esc(s.timezone)}" required></label></div></section>
     <section class="slab box"><h2>Players’ group</h2><div class="two">${num('regular_after', 'Visits before joining', 0, 50)}<label class="field"><span>Messenger group link (optional)</span><input name="messenger_url" type="url" value="${esc(s.messenger_url)}" placeholder="https://m.me/j/…"></label></div></section>
     <section class="slab box"><h2>Web address and log-ins</h2><label class="field"><span>Web address customers use</span><input name="public_url" type="url" value="${esc(s.public_url)}" placeholder="https://card.yourbusiness.com"><small>Goes into the poster’s QR code. Now: ${esc(s.origin)}</small></label>
       <div class="two"><label class="field"><span>New owner password</span><input name="password" type="password" minlength="10" autocomplete="new-password"><small>Leave blank to keep it.</small></label><label class="field"><span>New staff PIN</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"><small>Leave blank to keep it.</small></label></div></section>
-    <button class="btn go" style="justify-self:start;min-width:200px">Save settings</button></form>`;
+    <div class="savebar"><button class="btn go">Save settings</button></div></form>`;
   $('#settings').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -240,9 +272,15 @@ document.addEventListener('click', (e) => {
   else if (d.open) busy(b, () => openMember(`/api/staff/members/${d.open}`));
   else if (d.redeem) dialog(`<h2>Use this reward?</h2><p>${esc(member.name)}: ${esc(d.label)}</p><div class="actions"><button type="button" class="btn" data-close>Back</button><button type="submit" class="btn go">Use reward</button></div>`,
     async () => { member = (await api(`/api/staff/rewards/${d.redeem}/redeem`, {})).member; drawMember(); toast(`${d.label}: used`); });
-  else if (d.shift) { sheetDate = addDays(sheetDate, Number(d.shift)); busy(null, bookings); }
+  else if (d.shift) goTo(addDays(sheetDate, Number(d.shift)), `[data-shift="${d.shift}"]`);
+  else if (d.goto) goTo(d.goto, `.day[data-goto="${d.goto}"]`);
+  else if (d.sheetpart) {
+    sheetPart = d.sheetpart;
+    $$('[data-sheetpart]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    $$('[data-in]').forEach((x) => x.classList.toggle('offpart', x.dataset.in !== sheetPart));
+  }
   else if (d.free) walkIn(...d.free.split('-').map(Number));
-  else if (d.booking) bookingMenu({ ...d });
+  else if (d.booking) bookingMenu(Number(d.booking));
   else if (d.week) { week = addDays(week, Number(d.week)); busy(null, dashboard); }
   else if (d.endpromo) busy(b, async () => { await api(`/api/owner/promos/${d.endpromo}/end`, {}); await dashboard(); toast('Offer ended.'); });
 });
