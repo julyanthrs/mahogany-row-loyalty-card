@@ -2,6 +2,7 @@
 // These log-ins exist only in this demo:
 export const DEMO = { owner: 'demo-owner-pass', pin: '246810', customer: 'demo-player', mika: '0917 000 0001', paolo: '0917 000 0002' };
 
+import { DYES, CLOTHES, HATS, format, firstLook } from '../public/js/looks.js';
 import os from 'node:os';
 import path from 'node:path';
 import { rmSync } from 'node:fs';
@@ -25,10 +26,12 @@ const now = Date.now();
 const s = db.settings();
 const today = local(now, s.timezone).date;
 const customerHash = await hashSecret(DEMO.customer); // every made-up customer has the same password
-const add = (name, phone) => Number(db.run('INSERT INTO members (code, password, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), customerHash, name, phone, now - 40 * 864e5).lastInsertRowid);
+const add = (name, phone, look = firstLook(name)) => Number(db.run('INSERT INTO members (code, password, name, phone, look, created_at) VALUES (?,?,?,?,?,?)', cardCode(), customerHash, name, phone, look, now - 40 * 864e5).lastInsertRowid);
 const mika = add('Mika Santos', '639170000001');
-const paolo = add('Paolo Lim', '639170000002');
-const people = Array.from({ length: 58 }, (_, i) => add(`${FIRST[i % 20]} ${LAST[(i * 3 + Math.floor(i / 20)) % 8]}`, `63918${String(1000000 + i * 7919)}`));
+const paolo = add('Paolo Lim', '639170000002', 'clay.stripes.cream.cap.dark.none.lime');
+const dyes = Object.keys(DYES);
+const outfit = () => format({ body: pick(dyes.slice(0, 8)), clothes: pick(Object.keys(CLOTHES)), clothesDye: pick(dyes), hat: pick(Object.keys(HATS)), hatDye: pick(dyes), glasses: pick(['none', 'none', 'round', 'shades']), paddle: pick(dyes) });
+const people = Array.from({ length: 58 }, (_, i) => add(`${FIRST[i % 20]} ${LAST[(i * 3 + Math.floor(i / 20)) % 8]}`, `63918${String(1000000 + i * 7919)}`, i % 2 ? outfit() : undefined));
 
 db.tx(() => {
   for (let d = -35; d <= 6; d++) {

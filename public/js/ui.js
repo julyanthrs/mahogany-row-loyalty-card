@@ -67,8 +67,6 @@ export const times = (n) => (n === 2 ? 'Double' : n === 3 ? 'Triple' : `${n}×`)
 export const brand = (name) => `<span class="brand">${name === 'Mahogany Row' ? '<img src="/art/logo.webp" alt="Mahogany Row" width="1100" height="602">' : `<span class="script">${esc(name)}</span>`}</span>`;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-// Everyone gets a clay player; the same name always gets the same one.
-export const player = (name) => `/art/player${[...String(name).trim().split(' ')[0].toLowerCase()].reduce((a, c) => a + c.charCodeAt(0), 0) % 4 + 1}.webp`;
 export const prizeArt = (label) => `/art/${/paddle|racket/i.test(label) ? 'paddle' : /court|hour|game|play/i.test(label) ? 'trophy' : 'gift'}.webp`;
 
 // Where players stand and how the ball flies, in % of the picture. Printed by art/shoot.cjs with the renders.

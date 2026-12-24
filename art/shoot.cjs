@@ -6,5 +6,7 @@ const srv=http.createServer((q,r)=>{const u=q.url.split('?')[0];if(u==='/')retur
  const b=await chromium.launch({channel:'msedge',args:['--enable-gpu','--use-angle=d3d11','--ignore-gpu-blocklist']});const p=await b.newPage();p.on('console',m=>/error|warn/.test(m.type())&&console.log(m.text().slice(0,300)));p.on('pageerror',e=>console.log('ERR',e.message));
  try{await p.goto(`http://127.0.0.1:${srv.address().port}/`);await p.waitForFunction('window.ready',null,{timeout:15000});
  console.log(await p.evaluate(()=>{const g=document.createElement('canvas').getContext('webgl2'),e=g.getExtension('WEBGL_debug_renderer_info');return g.getParameter(e.UNMASKED_RENDERER_WEBGL)}));
- for(const n of names.split(',')){const t=Date.now(),r=await p.evaluate(([n,N,k])=>render(n,N,k),[n,+N,+k]);fs.writeFileSync(`${out}/${n}.png`,Buffer.from(r.png.split(',')[1],'base64'));if(r.track)fs.writeFileSync(`${out}/${n}-track.json`,JSON.stringify(r.track));console.log(n,Date.now()-t,'ms')}}
+ if(names.startsWith('wear:')){ // node shoot.cjs wear:tee+cap 96 lime+wood outdir
+  for(const n of names.slice(5).split('+')){const t=Date.now(),r=await p.evaluate(([n,d,N])=>wear(n,d,N),[n,k.split('+'),+N]);for(const f in r)fs.writeFileSync(`${out}/${f}.webp`,Buffer.from(r[f].split(',')[1],'base64'));console.log(n,Object.keys(r).length,Date.now()-t,'ms')}}
+ else for(const n of names.split(',')){const t=Date.now(),r=await p.evaluate(([n,N,k])=>render(n,N,k),[n,+N,+k]);fs.writeFileSync(`${out}/${n}.png`,Buffer.from(r.png.split(',')[1],'base64'));if(r.track)fs.writeFileSync(`${out}/${n}-track.json`,JSON.stringify(r.track));console.log(n,Date.now()-t,'ms')}}
  finally{await b.close();srv.close()}});

@@ -7,6 +7,7 @@ import { token, sha, cardCode, hashSecret, checkSecret, startSession, readSessio
 import { local, addDays, isDate, monday, hourLabel, dayLabel } from './time.js';
 import { addVisit, undoVisit, redeem, cardOf, activePromo, occupancy, quietHours, stats } from './loyalty.js';
 import { createNotifier } from './notify.js';
+import { isLook, firstLook } from '../public/js/looks.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOK_AHEAD = 28;
@@ -152,7 +153,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     joins.hit(req.ip, clock());
     const hash = await hashSecret(password);
     taken(); // again, because someone may have joined with it while the password was being hashed
-    const m = db.run('INSERT INTO members (code, password, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), hash, name, number, clock());
+    const m = db.run('INSERT INTO members (code, password, name, phone, look, created_at) VALUES (?,?,?,?,?,?)', cardCode(), hash, name, number, firstLook(name), clock());
     openCard(req, res, m.lastInsertRowid);
     res.status(201).json({ ok: true });
   });
@@ -183,19 +184,49 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (req.body.endpoint) db.run('DELETE FROM push_subs WHERE endpoint = ? AND member_id = ?', String(req.body.endpoint), req.member.id);
     res.clearCookie(`${cookiePrefix}card`, { path: '/' }).json({ ok: true });
   });
-  app.post('/api/me/password', asMember, async (req, res) => {
-    const { id, phone: number } = req.member;
-    const password = newPassword(req.body.password, number);
-    if (!(await checkPassword(req, number, req.body.current))) throw new Oops(403, 'Your current password is wrong.');
-    const hash = await hashSecret(password);
+  // Changing how you log in, or deleting the account, always asks for the password again.
+  const confirmed = async (req, password) => {
+    if (!(await checkPassword(req, req.member.phone, password))) throw new Oops(403, 'Your current password is wrong.');
+  };
+  const newLogin = (req, res, change) => {
+    const { id } = req.member;
     db.tx(() => {
-      db.run('UPDATE members SET password = ? WHERE id = ?', hash, id);
+      change(id);
       db.run('DELETE FROM resets WHERE member_id = ?', id);
       signOut(id);
     });
     openCard(req, res, id);
     note.hangUp(id);
     res.json({ ok: true });
+  };
+  app.post('/api/me/password', asMember, async (req, res) => {
+    const password = newPassword(req.body.password, req.member.phone);
+    await confirmed(req, req.body.current);
+    const hash = await hashSecret(password);
+    newLogin(req, res, (id) => db.run('UPDATE members SET password = ? WHERE id = ?', hash, id));
+  });
+  app.post('/api/me/phone', asMember, async (req, res) => {
+    const number = phone(req.body.phone);
+    if (number === req.member.phone) throw new Oops(400, 'That’s already your number.');
+    await confirmed(req, req.body.current);
+    newLogin(req, res, (id) => {
+      if (db.get('SELECT 1 FROM members WHERE phone = ?', number)) throw new Oops(409, 'Another account already uses that number.');
+      db.run('UPDATE members SET phone = ? WHERE id = ?', number, id);
+    });
+  });
+  app.post('/api/me/name', asMember, (req, res) => {
+    db.run('UPDATE members SET name = ? WHERE id = ?', text(req.body.name, 'Name', 60), req.member.id);
+    res.json({ ok: true });
+  });
+  app.post('/api/me/look', asMember, (req, res) => {
+    if (!isLook(req.body.look)) throw new Oops(400, 'That look isn’t available. Reload the page and try again.');
+    db.run('UPDATE members SET look = ? WHERE id = ?', req.body.look, req.member.id);
+    res.json({ ok: true });
+  });
+  app.post('/api/me/delete', asMember, async (req, res) => {
+    await confirmed(req, req.body.current);
+    removeMember(req.member);
+    res.clearCookie(`${cookiePrefix}card`, { path: '/' }).json({ ok: true });
   });
   // Forgotten password: the counter shows a QR code that works once, for 15 minutes.
   app.post('/api/reset', async (req, res) => {
@@ -244,7 +275,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       LEFT JOIN bookings b ON b.id = p.booking_id WHERE j.member_id = ? AND p.status != 'closed' AND (p.date > ? OR (p.date = ? AND p.hour >= ?)) ORDER BY p.date, p.hour`, m.id, t.date, t.date, t.hour);
     const promo = db.all('SELECT * FROM promos WHERE ended = 0 AND end_date >= ? ORDER BY start_date', t.date)[0];
     res.json({
-      ...publicInfo(), name: m.name, phone: m.phone, code: m.code, card: cardOf(db, m), regular: isRegular(m.id), today: t,
+      ...publicInfo(), name: m.name, look: m.look, phone: m.phone, code: m.code, card: cardOf(db, m), regular: isRegular(m.id), today: t,
       history: db.all('SELECT at, stamps FROM visits WHERE member_id = ? ORDER BY at DESC LIMIT 12', m.id),
       bookings: upcoming.map(bookingView),
       joined: joined.map((j) => ({ ...j, host: shortName(j.host) })),
@@ -310,6 +341,26 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (told.length) note.push(told, { title: 'Game cancelled', body: `${dayLabel(b.date)}, ${hourLabel(b.hour)} is off.`, url: '/card#group' });
     note.live(null, { type: 'group' });
   };
+  const leaveGame = (p, m) => {
+    if (!db.run('DELETE FROM joins WHERE post_id = ? AND member_id = ?', p.id, m.id).changes) return;
+    db.run("UPDATE posts SET status = 'open' WHERE id = ?", p.id);
+    note.push([p.member_id], { title: `${shortName(m.name)} backed out`, body: `${dayLabel(p.date)}, ${hourLabel(p.hour)} is open to the group again.`, url: '/card#group' });
+    note.live(null, { type: 'group' });
+  };
+  // Deleting an account frees its courts and its places in other people's games, and tells those players.
+  // Past bookings stay without a name, so the owner's court statistics don't change.
+  const removeMember = (m) => {
+    const t = today();
+    const ahead = '(date > ? OR (date = ? AND hour >= ?))';
+    db.all(`SELECT * FROM bookings WHERE member_id = ? AND status = 'active' AND ${ahead}`, m.id, t.date, t.date, t.hour).forEach(cancelBooking);
+    db.all(`SELECT p.* FROM posts p JOIN joins j ON j.post_id = p.id WHERE j.member_id = ? AND p.status != 'closed' AND ${ahead}`, m.id, t.date, t.date, t.hour).forEach((p) => leaveGame(p, m));
+    db.tx(() => {
+      db.run("UPDATE bookings SET member_id = NULL, guest_name = 'Past player' WHERE member_id = ? AND status = 'active'", m.id);
+      db.run('DELETE FROM members WHERE id = ?', m.id);
+    });
+    note.hangUp(m.id);
+    note.live(null, { type: 'group' });
+  };
   const ownBooking = (req) => {
     const b = db.get("SELECT * FROM bookings WHERE id = ? AND member_id = ? AND status = 'active'", Number(req.params.id), req.member.id);
     if (!b) throw new Oops(404, 'That booking is no longer active.');
@@ -338,7 +389,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
 
   app.get('/api/group', asRegular, (req, res) => {
     const t = today();
-    const posts = db.all(`SELECT p.*, m.name, b.court, r.end_date, r.ended, r.multiplier FROM posts p LEFT JOIN members m ON m.id = p.member_id
+    const posts = db.all(`SELECT p.*, m.name, m.look, b.court, r.end_date, r.ended, r.multiplier FROM posts p LEFT JOIN members m ON m.id = p.member_id
       LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN promos r ON r.id = p.promo_id
       WHERE p.status != 'closed' AND p.created_at > ? ORDER BY p.created_at DESC, p.id DESC LIMIT 80`, clock() - 45 * 864e5)
       .filter((p) => (p.kind === 'player' ? p.date > t.date || (p.date === t.date && p.hour >= t.hour)
@@ -348,7 +399,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       posts: posts.map((p) => {
         const j = p.kind === 'player' ? db.all('SELECT j.member_id id, m.name FROM joins j JOIN members m ON m.id = j.member_id WHERE j.post_id = ? ORDER BY j.at', p.id) : [];
         return {
-          id: p.id, kind: p.kind, by: p.name ? shortName(p.name) : null, body: p.body, date: p.date, hour: p.hour, court: p.court,
+          id: p.id, kind: p.kind, by: p.name ? shortName(p.name) : null, look: p.look, body: p.body, date: p.date, hour: p.hour, court: p.court,
           needed: p.needed, status: p.status, at: p.created_at, multiplier: p.multiplier, joined: j.map((x) => shortName(x.name)),
           mine: p.member_id === req.member.id, in: j.some((x) => x.id === req.member.id),
         };
@@ -400,13 +451,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     res.json({ full });
   });
   app.post('/api/group/:id/leave', asRegular, (req, res) => {
-    const p = openGame(req);
-    const gone = db.run('DELETE FROM joins WHERE post_id = ? AND member_id = ?', p.id, req.member.id).changes;
-    if (gone) {
-      db.run("UPDATE posts SET status = 'open' WHERE id = ?", p.id);
-      note.push([p.member_id], { title: `${shortName(req.member.name)} backed out`, body: `${dayLabel(p.date)}, ${hourLabel(p.hour)} is open to the group again.`, url: '/card#group' });
-      note.live(null, { type: 'group' });
-    }
+    leaveGame(openGame(req), req.member);
     res.json({ ok: true });
   });
   app.post('/api/group/:id/remove', (req, res) => {
@@ -466,7 +511,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   const staffView = (m) => {
     const last = db.get('SELECT at, stamps FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', m.id);
     const promo = activePromo(db, clock());
-    return { id: m.id, name: m.name, phone: m.phone, code: m.code, card: cardOf(db, m), last, can_undo: Boolean(last && clock() - last.at < 15 * 60e3), next_stamps: promo ? promo.multiplier : 1 };
+    return { id: m.id, name: m.name, look: m.look, phone: m.phone, code: m.code, card: cardOf(db, m), last, can_undo: Boolean(last && clock() - last.at < 15 * 60e3), next_stamps: promo ? promo.multiplier : 1 };
   };
   app.get('/api/staff/members', asStaff, (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 60);
@@ -475,7 +520,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const rows = q
       ? db.all("SELECT * FROM members WHERE name LIKE ? ESCAPE '\\' OR code = ? OR (? != '' AND phone LIKE ?) ORDER BY name LIMIT 12", like, q.toUpperCase(), digits.length >= 4 ? digits : '', `%${digits}%`)
       : db.all('SELECT m.* FROM members m ORDER BY COALESCE((SELECT MAX(at) FROM visits v WHERE v.member_id = m.id), m.created_at) DESC LIMIT 6');
-    res.json(rows.map((m) => ({ id: m.id, name: m.name, phone: m.phone, pos: Math.min(m.pos, db.settings().card_size) })));
+    res.json(rows.map((m) => ({ id: m.id, name: m.name, look: m.look, phone: m.phone, pos: Math.min(m.pos, db.settings().card_size) })));
   });
   app.get('/api/staff/code/:code', asStaff, (req, res) => {
     const m = db.get('SELECT * FROM members WHERE code = ?', req.params.code.toUpperCase());
@@ -516,9 +561,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     res.json({ url, qr: await QRCode.toDataURL(url, { margin: 1, width: 480 }) });
   });
   app.post('/api/staff/members/:id/delete', asOwner, (req, res) => {
-    const { id } = memberFor(req.params.id);
-    db.run('DELETE FROM members WHERE id = ?', id);
-    note.hangUp(id);
+    removeMember(memberFor(req.params.id));
     res.json({ ok: true });
   });
 
@@ -623,7 +666,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   app.use('/vendor/jsqr', express.static(path.join(ROOT, 'node_modules/jsqr/dist'), vendor));
   app.use('/vendor/jakarta', express.static(path.join(ROOT, 'node_modules/@fontsource-variable/plus-jakarta-sans/files'), vendor));
   app.use('/vendor/pacifico', express.static(path.join(ROOT, 'node_modules/@fontsource/pacifico/files'), vendor));
-  app.use(express.static(path.join(ROOT, 'public'), { index: false, setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
+  app.use(express.static(path.join(ROOT, 'public'), { index: false, setHeaders: (res, file) => res.set('Cache-Control', file.includes(`${path.sep}art${path.sep}me${path.sep}`) ? 'public, max-age=86400' : 'no-cache') }));
 
   app.use((req, res) => {
     if (req.path.startsWith('/api')) return res.status(404).json({ error: 'Not found.' });

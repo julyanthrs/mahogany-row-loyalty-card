@@ -1,4 +1,5 @@
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, stampHalves, pellets, tel, dialog } from './ui.js';
+import { avatar } from './looks.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, prizeArt, stampHalves, pellets, tel, dialog } from './ui.js';
 
 const app = $('#app');
 let session;
@@ -58,7 +59,7 @@ async function find() {
   const rows = await api(`/api/staff/members?q=${encodeURIComponent(q)}`);
   if ($('#q')?.value.trim() !== q) return;
   $('#listname').textContent = q ? 'Results' : 'Recent';
-  $('#people').innerHTML = rows.map((m) => `<li><button data-open="${m.id}"><span class="face-s"><img src="${player(m.name)}" alt=""></span><span><b>${esc(m.name)}</b><small>${esc(tel(m.phone))}</small></span><span class="num">${m.pos}/${session.card_size}</span></button></li>`).join('')
+  $('#people').innerHTML = rows.map((m) => `<li><button data-open="${m.id}"><span class="face-s">${avatar(m.look)}</span><span><b>${esc(m.name)}</b><small>${esc(tel(m.phone))}</small></span><span class="num">${m.pos}/${session.card_size}</span></button></li>`).join('')
     || `<li class="muted">${q ? 'No card matches that.' : 'No cards yet. Print the poster in Settings so customers can join.'}</li>`;
 }
 function drawMember(fresh = 0) {
@@ -66,7 +67,7 @@ function drawMember(fresh = 0) {
   if (!el) return;
   if (!member) { el.innerHTML = '<div class="slab dark box empty"><img src="/art/player1.webp" alt=""><h2>No card open</h2><p class="muted">Scan a customer’s QR code or pick a name.</p></div>'; return; }
   const m = member;
-  el.innerHTML = `<div class="slab dark box member"><div class="who"><span class="face-s"><img src="${player(m.name)}" alt=""></span><div><h2>${esc(m.name)}</h2><p class="muted">${esc(tel(m.phone))}, ${plural(m.card.visits, 'visit')}${m.last ? `, last stamped ${ago(m.last.at)}` : ''}</p></div><span class="num">${m.card.pos} of ${m.card.size}</span></div>
+  el.innerHTML = `<div class="slab dark box member"><div class="who"><span class="face-s">${avatar(m.look)}</span><div><h2>${esc(m.name)}</h2><p class="muted">${esc(tel(m.phone))}, ${plural(m.card.visits, 'visit')}${m.last ? `, last stamped ${ago(m.last.at)}` : ''}</p></div><span class="num">${m.card.pos} of ${m.card.size}</span></div>
     ${m.card.rewards.map((r) => `<div class="give"><img src="${prizeArt(r.label)}" alt=""><span>${esc(r.label)}</span><button class="btn small" data-redeem="${r.id}" data-label="${esc(r.label)}">Use reward</button></div>`).join('')}
     <div class="stampcourt">${stampHalves(session, m.card.pos, fresh)}</div>
     <button class="btn go wide stampbtn" data-do="stamp"><img src="/art/ball-s.webp" alt="">${m.next_stamps > 1 ? `Add ${m.next_stamps} stamps (${times(m.next_stamps).toLowerCase()} time)` : 'Add stamp'}</button>

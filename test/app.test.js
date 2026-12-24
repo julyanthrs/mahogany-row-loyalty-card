@@ -1,3 +1,4 @@
+import { isLook } from '../public/js/looks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
@@ -245,6 +246,67 @@ test('changing or resetting a password logs out the other phones', async (t) => 
   assert.equal((await reset(late)).status, 410, 'expires');
   assert.equal((await w.owner.post(`/api/staff/members/${ana.id}/delete`)).status, 200);
   assert.equal((await phone3.get('/api/me')).status, 401);
+});
+
+test('profile: name, number and look', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana');
+  const ben = await w.join('Ben'); // 0917 000 1001
+  const first = (await ana.me()).look;
+  assert.ok(isLook(first));
+  assert.equal((await ana.post('/api/me/name', { name: '  Zoe   Cruz ' })).status, 200);
+  assert.deepEqual([(await ana.me()).name, (await ana.me()).look], ['Zoe Cruz', first], 'a new name keeps the same player');
+  assert.equal((await ana.post('/api/me/name', { name: ' ' })).status, 400);
+
+  const look = 'blush.hoodie.dark.crown.butter.shades.sky';
+  assert.equal((await ana.post('/api/me/look', { look })).status, 200);
+  assert.equal((await ana.me()).look, look);
+  assert.equal((await w.staff.get('/api/staff/members?q=Zoe')).data[0].look, look, 'staff see it too');
+  for (const bad of ['dark.none.lime.none.lime.none.lime', 'lime.none.lime', 'lime.none.lime.none.lime.none."><b>', 'lime.constructor.lime.none.lime.none.lime', null, {}]) {
+    assert.equal((await ana.post('/api/me/look', { look: bad })).status, 400, String(bad));
+  }
+
+  const phone2 = w.client();
+  await phone2.post('/api/login', { phone: '0917 000 1000', password: PW });
+  const move = (number, current = PW) => ana.post('/api/me/phone', { phone: number, current });
+  assert.equal((await move('0918 222 3333', 'wrong-one')).status, 403);
+  assert.equal((await move('+63 917 000 1001')).status, 409, 'Ben has that number');
+  assert.equal((await move('0917 000 1000')).status, 400, 'already theirs');
+  assert.equal((await move('0918 222 3333')).status, 200);
+  assert.equal((await ana.me()).phone, '639182223333');
+  assert.equal((await phone2.get('/api/me')).status, 401, 'other phones are logged out');
+  assert.equal((await phone2.post('/api/login', { phone: '0917 000 1000', password: PW })).status, 401);
+  assert.equal((await phone2.post('/api/login', { phone: '0918 222 3333', password: PW })).status, 200);
+  assert.equal((await w.client().post('/api/join', { name: 'New', phone: '0917 000 1000', password: PW, consent: true })).status, 201, 'the old number is free');
+  assert.equal((await ben.me()).name, 'Ben');
+});
+
+test('deleting your account frees your courts and your places in games', async (t) => {
+  const w = await world(t);
+  const [ana, ben] = [await w.join('Ana'), await w.join('Ben')];
+  for (const c of [ana, ben]) await c.stamp();
+  const date = new Date(w.now + 3 * DAY).toISOString().slice(0, 10);
+  const book = async (c, hour) => { const r = await c.post('/api/bookings', { court: 1, date, hour }); assert.ok(r.status < 300, JSON.stringify(r.data)); return (await c.me()).bookings.find((b) => b.hour === hour).id; };
+  const bens = await book(ben, 10);
+  await book(ana, 12);
+  w.db.run("INSERT INTO bookings (court, date, hour, member_id, created_at) VALUES (1, '2020-01-01', 9, ?, 0)", ana.id);
+  await ben.post(`/api/bookings/${bens}/find-player`, { needed: 1 });
+  const game = (await ana.get('/api/group')).data.posts.find((p) => p.kind === 'player');
+  assert.equal((await ana.post(`/api/group/${game.id}/join`)).data.full, true);
+
+  assert.equal((await ana.post('/api/me/delete', { current: 'wrong-one' })).status, 403);
+  assert.equal((await ana.get('/api/me')).status, 200);
+  const live = await Promise.all([ana, ben].map((c) => fetch(`${w.base}/api/me/live`, { headers: { cookie: `card=${c.jar.card}` } })));
+  assert.equal((await ana.post('/api/me/delete', { current: PW })).status, 200);
+  await live[0].text(); // her open card is hung up, and the server stays up
+  await live[1].body.cancel();
+  assert.equal((await ana.get('/api/me')).status, 401);
+  assert.equal((await ana.post('/api/login', { phone: '0917 000 1000', password: PW })).status, 401);
+  const again = (await ben.get('/api/group')).data.posts.find((p) => p.id === game.id);
+  assert.deepEqual([again.status, again.joined.length], ['open', 0], 'Ben’s game is open again');
+  await book(ben, 12); // Ana's old slot
+  assert.deepEqual({ ...w.db.get("SELECT member_id, guest_name FROM bookings WHERE date = '2020-01-01'") }, { member_id: null, guest_name: 'Past player' });
+  assert.equal(w.db.get('SELECT COUNT(*) n FROM bookings WHERE member_id = ?', ana.id).n, 0);
 });
 
 test('settings change the card, and an open card updates live', async (t) => {

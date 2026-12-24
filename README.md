@@ -52,6 +52,9 @@ Don't put the data folder inside OneDrive or Dropbox: syncing a live database ca
   an Apple Developer account and a Google Wallet issuer account.
 - **Customer accounts:** one mobile number, one account. There's no text-message check, so the app can't prove a number
   belongs to the person typing it. If someone used a customer's number, the owner can delete that card from the counter.
+- **Players:** customers dress their clay player from Profile. The choices are listed in `public/js/looks.js`, the pictures are
+  in `public/art/me`, and `art/scene.js` is what they're made from.
+- **Deleting an account** cancels that customer's upcoming games and tells anyone who joined them.
 - **Forgotten passwords:** open the customer's card at the counter, check it's them, and choose **Forgot password**.
   They scan the code and pick a new one. It works once, for 15 minutes.
 - **iPhone notifications** only work after the customer adds the card to their Home Screen.

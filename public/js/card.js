@@ -1,4 +1,6 @@
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, rally, scene, stampHalves, pellets, passwordField, tel, dialog } from './ui.js';
+import { avatar } from './looks.js';
+import { dressUp } from './dress.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, prizeArt, rally, scene, stampHalves, pellets, passwordField, tel, dialog } from './ui.js';
 
 let me;
 let tab = 'card';
@@ -47,7 +49,7 @@ function drawCard(fresh = 0) {
   const next = me.bookings[0];
   pane('card').innerHTML = `
     <div class="top"><div><h1 class="script">Hi, ${esc(me.name.split(' ')[0])}!</h1><p class="muted">${full ? 'Card complete! Your next visit starts a new one.' : card.next ? `${plural(card.next.left, 'more stamp')} to ${esc(card.next.label.toLowerCase())}` : `${plural(card.size - card.pos, 'stamp')} left on this card`}</p></div>
-      <button class="me" data-go="me" aria-label="Your profile"><img src="${player(me.name)}" alt=""></button></div>
+      <button class="me" data-go="me" aria-label="Your profile">${avatar(me.look)}</button></div>
     ${promo ? `<p class="slab promo ${me.promo_live ? 'live' : ''}"><i aria-hidden="true"></i>${me.promo_live ? `${times(promo.multiplier)} stamps right now, until ${hour(promo.end_hour)}` : `${promoText(promo)}, until ${day(promo.end_date, { month: 'short', day: 'numeric' })}`}</p>` : ''}
     <div class="flip ${wasFlipped ? 'over' : ''}"><div>
       <article class="face front on-dark" aria-label="Stamp card"><div><header class="cardhead">${brand(me.business_name)}<span class="count">${card.pos} of ${card.size}</span></header>${stampHalves(me, card.pos, fresh, wasFlipped ? .75 : 0)}</div></article>
@@ -70,40 +72,60 @@ function flip() {
 
 // ---- Book ----
 let slots;
+const PARTS = [['Morning', 0, 12], ['Afternoon', 12, 17], ['Evening', 17, 24]];
+let week = 0; // which seven days are showing, counted from today
+let part = null; // the part of the day they picked; until then, the first one with an open court
 async function drawBook() {
-  const s = slots = await api(`/api/slots?date=${bookDate}`);
-  const days = Array.from({ length: 29 }, (_, i) => addDays(s.now.date, i));
-  const p = me.promo;
-  const dow = new Date(`${bookDate}T00:00:00Z`).getUTCDay() || 7;
-  const extra = (h) => p && p.days.includes(dow) && bookDate >= p.start_date && bookDate <= p.end_date && h >= p.start_hour && h < p.end_hour;
-  const key = (h) => {
-    const at = s.taken.filter((t) => t.hour === h);
-    const open = s.courts - at.length;
-    const mine = at.some((t) => t.mine);
-    return `<button class="key ${mine ? 'mine' : ''}" data-hour="${h}" ${open ? '' : 'disabled'}>${hour(h)}<small>${mine ? 'Yours' : open ? `${open} open` : 'Full'}</small>${open && extra(h) ? `<span class="x2">${p.multiplier}×<span class="sr"> stamps</span></span>` : ''}</button>`;
-  };
-  const parts = [['Morning', 0, 12], ['Afternoon', 12, 17], ['Evening', 17, 24]].map(([name, a, b]) => {
-    const keys = [];
-    for (let h = Math.max(a, s.open_hour); h < Math.min(b, s.close_hour); h++) if (bookDate !== s.now.date || h >= s.now.hour) keys.push(key(h));
-    return keys.length ? `<div class="part"><h3>${name}</h3><div class="keys">${keys.join('')}</div></div>` : '';
-  }).join('');
-  const strip = $('.days', pane('book'))?.scrollLeft || 0;
-  pane('book').innerHTML = `<div class="title top"><h1>Book a court</h1><img src="/art/calendar.webp" alt=""></div>
-    <div class="days" role="group" aria-label="Day">${days.map((d) => `<button class="day" data-day="${d}" aria-pressed="${d === bookDate}"><small>${day(d, { weekday: 'short' })}</small><b>${day(d, { day: 'numeric' })}</b></button>`).join('')}</div>
-    <h2>${day(bookDate, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
-    ${parts || '<p class="muted">Closed for today. Pick another day.</p>'}
-    <p class="muted">Pay at the counter when you arrive.</p>`;
-  $('.days', pane('book')).scrollLeft = strip;
+  const date = bookDate;
+  const s = await api(`/api/slots?date=${date}`);
+  if (date !== bookDate) return; // they already tapped another day
+  slots = s;
+  paintBook();
 }
+function paintBook() {
+  const s = slots;
+  const step = (n, title, note = '') => `<header class="step"><i aria-hidden="true">${n}</i><h2>${title}</h2>${note}</header>`;
+
+  const days = Array.from({ length: 7 }, (_, i) => addDays(s.now.date, week * 7 + i));
+  const months = [...new Set([days[0], days[6]].map((d) => day(d, { month: 'long' })))].join(' – ');
+  const mine = new Set(me.bookings.map((b) => b.date));
+  const dayKey = (d) => `<button class="day" data-day="${d}" aria-pressed="${d === s.date}" aria-label="${day(d, { weekday: 'long', month: 'long', day: 'numeric' })}${mine.has(d) ? ', you have a game' : ''}" ${d > s.last_date ? 'disabled' : ''}><small>${d === s.now.date ? 'Today' : day(d, { weekday: 'short' })}</small><b>${day(d, { day: 'numeric' })}</b>${mine.has(d) ? '<img src="/art/ball-s.webp" alt="">' : ''}</button>`;
+  const arrow = (to, label, path) => `<button class="arrow" data-week="${to}" aria-label="${label}" ${to < 0 || addDays(s.now.date, to * 7) > s.last_date ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg></button>`;
+
+  const p = me.promo;
+  const dow = new Date(`${s.date}T00:00:00Z`).getUTCDay() || 7;
+  const promo = p && p.days.includes(dow) && s.date >= p.start_date && s.date <= p.end_date;
+  const parts = PARTS.map(([name, a, b]) => {
+    const times = [];
+    for (let h = Math.max(a, s.open_hour); h < Math.min(b, s.close_hour); h++) {
+      const past = s.date === s.now.date && h < s.now.hour;
+      const at = s.taken.filter((t) => t.hour === h);
+      times.push({ h, past, open: past ? 0 : s.courts - at.length, mine: at.some((t) => t.mine), extra: promo && h >= p.start_hour && h < p.end_hour });
+    }
+    return { name, times, open: times.filter((t) => t.open).length, past: times.every((t) => t.past) };
+  }).filter((x) => x.times.length);
+  const now = parts.find((x) => x.name === part) || parts.find((x) => x.open) || parts[0];
+  const key = (t) => `<button class="key ${t.mine ? 'mine' : ''}" data-hour="${t.h}" ${t.open ? '' : 'disabled'}>${hour(t.h)}<small>${t.mine ? 'Yours' : t.open ? `${t.open} open` : t.past ? 'Passed' : 'Full'}</small>${t.open && t.extra ? `<span class="x2">${p.multiplier}×<span class="sr"> stamps</span></span>` : ''}</button>`;
+
+  pane('book').innerHTML = `<div class="title top"><h1>Book a court</h1><img src="/art/calendar.webp" alt=""></div>
+    <section class="slab book">${step(1, 'Pick a day')}
+      <div class="month">${arrow(week - 1, 'Earlier days', 'M15 5l-7 7 7 7')}<b aria-live="polite">${months}</b>${arrow(week + 1, 'Later days', 'M9 5l7 7-7 7')}</div>
+      <div class="week" role="group" aria-label="Day">${days.map(dayKey).join('')}</div></section>
+    <section class="slab book">${step(2, 'Pick a time', `<span class="muted">${day(s.date)}</span>`)}
+      ${now ? `<div class="seg parts" role="group" aria-label="Part of the day">${parts.map((x) => `<button data-part="${x.name}" class="${x.open ? '' : 'none'}" aria-pressed="${x === now}">${x.name}<small>${x.open ? plural(x.open, 'time') : x.past ? 'Passed' : 'Full'}</small></button>`).join('')}</div>
+      <div class="keys">${now.times.map(key).join('')}</div>` : ''}${parts.some((x) => x.open) ? '' : '<p class="muted">Nothing left on this day. Pick another one.</p>'}</section>`;
+}
+// Redraws after a tap and keeps the keyboard where it was.
+const repaint = (selector) => { paintBook(); $(selector, pane('book'))?.focus({ preventScroll: true }); };
 function pickCourt(h) {
   const taken = new Set(slots.taken.filter((t) => t.hour === h).map((t) => t.court));
   const courts = Array.from({ length: slots.courts }, (_, i) => i + 1);
   const first = courts.find((c) => !taken.has(c));
-  const date = bookDate;
-  dialog(`<h2>${day(date, { weekday: 'long', month: 'short', day: 'numeric' })}, ${hour(h)}</h2>
-    <fieldset class="courts"><legend class="sr">Court</legend>${courts.map((c) => `<label><input type="radio" name="court" value="${c}" ${taken.has(c) ? 'disabled' : ''} ${c === first ? 'checked' : ''}><span class="mini"></span><span>Court ${c}${taken.has(c) ? '<span class="sr">, taken</span>' : ''}</span></label>`).join('')}</fieldset>
+  const date = slots.date;
+  dialog(`<div class="gamehead chosen"><img src="/art/calendar.webp" alt=""><h2>${day(date, { weekday: 'long', month: 'short', day: 'numeric' })}<span>${hour(h)} to ${hour(h + 1)}</span></h2></div>
+    <fieldset><legend class="step"><i aria-hidden="true">3</i><span>Pick a court</span></legend><div class="courts">${courts.map((c) => `<label><input type="radio" name="court" value="${c}" ${taken.has(c) ? 'disabled' : ''} ${c === first ? 'checked' : ''}><span class="mini"></span><span>Court ${c}${taken.has(c) ? '<small>Taken</small>' : ''}</span></label>`).join('')}</div></fieldset>
     <label class="switch"><span><b>Make it weekly</b><br><span class="muted">Same time for 4 weeks</span></span><input type="checkbox" role="switch" name="weekly"></label>
-    <button type="submit" class="btn deep wide">Confirm booking <span aria-hidden="true">→</span></button><button type="button" class="linkish" data-close>Back</button>`, async (f) => {
+    <div class="confirm"><button type="submit" class="btn go wide">Confirm booking</button><p class="muted">Pay at the counter when you arrive.</p><button type="button" class="linkish" data-close>Back</button></div>`, async (f) => {
     try {
       const r = await api('/api/bookings', { court: Number(f.get('court')), date, hour: h, weekly: f.has('weekly') });
       toast(r.skipped.length ? `Booked ${plural(r.booked.length, 'game')}. Already taken: ${r.skipped.map((d) => day(d, { month: 'short', day: 'numeric' })).join(', ')}.` : r.booked.length > 1 ? `Booked ${r.booked.length} weekly games. They’re under Play.` : 'Booked! Your game is under Play.');
@@ -164,36 +186,71 @@ async function drawGroup() {
     <form class="compose"><label class="sr" for="msg">Message to the group</label><textarea id="msg" maxlength="280" placeholder="Anyone up for a game this week?">${esc(draft)}</textarea><button class="btn">Post to the group</button></form>
     ${news.map((p) => (p.kind === 'promo'
     ? `<article class="slab news offer"><img src="/art/gift.webp" alt=""><div><span class="by">${esc(me.business_name)}, ${ago(p.at)}</span><p><b>${esc(p.body)}</b></p><button class="btn go small" data-go="book">Book a court</button></div></article>`
-    : `<article class="slab news"><span class="me"><img src="${player(p.by)}" alt=""></span><div><span class="by">${esc(p.by)}, ${ago(p.at)}</span><p>${esc(p.body)}</p>${p.mine ? `<button class="linkish" data-remove="${p.id}">Remove post</button>` : ''}</div></article>`)).join('')}
+    : `<article class="slab news"><span class="me">${avatar(p.look)}</span><div><span class="by">${esc(p.by)}, ${ago(p.at)}</span><p>${esc(p.body)}</p>${p.mine ? `<button class="linkish" data-remove="${p.id}">Remove post</button>` : ''}</div></article>`)).join('')}
     ${me.messenger_url ? `<a class="btn" href="${esc(me.messenger_url)}" target="_blank" rel="noopener">Open our Messenger group</a>` : ''}`;
   $$('.match .scene:not(:has(.gap))', el).forEach((s) => rally(s));
 }
 
 // ---- Profile ----
+let side = 'player';
 function drawMe() {
-  pane('me').innerHTML = `<div class="statue"><img src="${player(me.name)}" alt=""><h1 class="script">${esc(me.name)}</h1><p class="muted">${plural(me.card.visits, 'visit')} to ${esc(me.business_name)}</p></div>
-    ${phoneSetup()}
-    ${me.history.length ? `<div class="slab"><h2>Your visits</h2><ul class="log">${me.history.map((v) => `<li><span>${new Date(v.at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>${v.stamps > 5 ? `+${v.stamps}` : `<span class="sr">${plural(v.stamps, 'stamp')}</span>${'<img src="/art/ball-s.webp" alt="">'.repeat(v.stamps)}`}</li>`).join('')}</ul></div>` : ''}
-    <div class="slab account"><h2>Your account</h2><p><b>${esc(tel(me.phone))}</b><br><span class="muted">Log in with this number and your password on any phone.</span></p>
-      <div class="actions"><button class="btn small" data-do="password">Change password</button><button class="btn warn small" data-do="logout">Log out</button></div></div>`;
+  const seg = `<div class="seg" role="group" aria-label="Profile">${[['player', 'My player'], ['settings', 'Settings']].map(([k, v]) => `<button data-side="${k}" aria-pressed="${side === k}">${v}</button>`).join('')}</div>`;
+  const row = (what, label, value) => `<li><span><small>${label}</small><b>${value}</b></span><button class="btn small" data-do="${what}" aria-label="Change ${label.toLowerCase()}">Change</button></li>`;
+  pane('me').innerHTML = seg + (side === 'player'
+    ? `<div class="statue">${avatar(me.look)}<h1 class="script">${esc(me.name)}</h1><p class="muted">${plural(me.card.visits, 'visit')} to ${esc(me.business_name)}</p></div>
+      <button class="btn go wide" data-do="dress">Dress my player</button>
+      ${phoneSetup()}
+      ${me.history.length ? `<div class="slab"><h2>Your visits</h2><ul class="log">${me.history.map((v) => `<li><span>${new Date(v.at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>${v.stamps > 5 ? `+${v.stamps}` : `<span class="sr">${plural(v.stamps, 'stamp')}</span>${'<img src="/art/ball-s.webp" alt="">'.repeat(v.stamps)}`}</li>`).join('')}</ul></div>` : ''}`
+    : `<div class="slab"><h1 class="h2">Profile settings</h1><ul class="rows">${row('name', 'Name', esc(me.name))}${row('phone', 'Mobile number', esc(tel(me.phone)))}${row('password', 'Password', '<span aria-hidden="true">••••••••</span><span class="sr">Hidden</span>')}</ul></div>
+      <button class="btn wide rosy" data-do="logout">Log out</button>
+      <div class="slab danger"><h2>Danger zone</h2><p>Deleting your account removes your card, stamps and rewards for good.</p><button class="btn warn small" data-do="delete">Delete my account</button></div>`);
 }
-function changePassword() {
-  const d = dialog(`<h2>Change password</h2><input type="hidden" autocomplete="username" value="${esc(tel(me.phone))}">
-    ${passwordField('current', 'Current password', 'current-password')}
-    ${passwordField('password', 'New password', 'new-password', 'At least 8 characters. Your other phones will be logged out.')}
-    <p class="error" role="alert"></p>
-    <button type="submit" class="btn deep wide">Save password</button><button type="button" class="linkish" data-close>Back</button>`, async (f) => {
-    try {
-      await api('/api/me/password', { current: f.get('current'), password: f.get('password') });
-    } catch (e) { $('.error', d).textContent = e.message; return false; }
-    if (canPush && Notification.permission === 'granted') savePush().catch(() => {});
-    toast('Password changed.');
+// Every settings form works the same: a mistake is explained in the form, success closes it.
+function settingsForm(title, body, button, send) {
+  const d = dialog(`<h2>${title}</h2>${body}<p class="error" role="alert"></p>
+    <button type="submit" class="btn ${button.warn ? 'warn' : 'deep'} wide">${button.text}</button><button type="button" class="linkish" data-close>${button.back || 'Back'}</button>`, async (f) => {
+    try { await send(f); } catch (e) { $('.error', d).textContent = e.message; return false; }
   }, 'sheet');
+}
+const username = () => `<input type="hidden" autocomplete="username" value="${esc(tel(me.phone))}">`;
+// After a new number or password this phone gets a fresh log-in, so notifications have to be linked again.
+const relink = () => { if (canPush && Notification.permission === 'granted') savePush().catch(() => {}); };
+const changeName = () => settingsForm('Change name', `<label class="field"><span>Name</span><input name="name" autocomplete="name" maxlength="60" value="${esc(me.name)}"></label>`, { text: 'Save name' }, async (f) => {
+  await api('/api/me/name', { name: f.get('name') });
+  await refresh();
+  toast('Name changed.');
+});
+const changePhone = () => settingsForm('Change number', `<p>You’ll log in with the new number. Your other phones will be logged out.</p>
+  <label class="field"><span>New mobile number</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0917 123 4567"></label>
+  ${passwordField('current', 'Current password', 'current-password')}`, { text: 'Save number' }, async (f) => {
+  await api('/api/me/phone', { phone: f.get('phone'), current: f.get('current') });
+  relink();
+  await refresh();
+  toast('Number changed. Use it next time you log in.');
+});
+const changePassword = () => settingsForm('Change password', `${username()}
+  ${passwordField('current', 'Current password', 'current-password')}
+  ${passwordField('password', 'New password', 'new-password', 'At least 8 characters. Your other phones will be logged out.')}`, { text: 'Save password' }, async (f) => {
+  await api('/api/me/password', { current: f.get('current'), password: f.get('password') });
+  relink();
+  toast('Password changed.');
+});
+const pushHere = async () => (canPush ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null);
+function deleteAccount() {
+  const losing = [me.card.pos && plural(me.card.pos, 'stamp'), me.card.rewards.length && plural(me.card.rewards.length, 'unused reward'), me.bookings.length && `${plural(me.bookings.length, 'upcoming game')} (the courts open up for others)`].filter(Boolean);
+  settingsForm('Delete your account?', `<p>This can’t be undone. You’ll lose:</p><ul class="losing">${losing.map((l) => `<li>${l}</li>`).join('')}<li>Your player, visits and group posts</li></ul>
+    ${username()}${passwordField('current', 'Your password', 'current-password')}`, { text: 'Delete forever', warn: true, back: 'Keep my account' }, async (f) => {
+    await api('/api/me/delete', { current: f.get('current') });
+    live.close();
+    await (await pushHere())?.unsubscribe().catch(() => {});
+    location.replace('/?deleted');
+    await new Promise(() => {}); // stay as is until the page changes
+  });
 }
 function logout() {
   dialog(`<h2>Log out?</h2><p>Your stamps stay safe. Log back in with ${esc(tel(me.phone))} and your password.</p>
     <div class="actions"><button type="button" class="btn" data-close>Stay</button><button type="submit" class="btn warn">Log out</button></div>`, async () => {
-    const sub = canPush && await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    const sub = await pushHere();
     await api('/api/logout', { endpoint: sub?.endpoint });
     await sub?.unsubscribe().catch(() => {});
     location.replace('/');
@@ -230,14 +287,17 @@ async function savePush() {
   await api('/api/me/push', { subscription: sub.toJSON() });
 }
 
+const ACTIONS = { dress: () => dressUp(me.look, refresh), name: changeName, phone: changePhone, password: changePassword, delete: deleteAccount, logout };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
-  if (d.go) show(d.go);
-  else if (d.do === 'password') changePassword();
-  else if (d.do === 'logout') logout();
-  else if (d.day) { bookDate = d.day; busy(null, drawBook); }
+  if (d.go) { side = 'player'; show(d.go); }
+  else if (d.side) { side = d.side; drawMe(); $(`[data-side=${side}]`).focus({ preventScroll: true }); }
+  else if (ACTIONS[d.do]) ACTIONS[d.do]();
+  else if (d.day) { bookDate = d.day; busy(null, async () => { await drawBook(); $(`[data-day="${d.day}"]`)?.focus({ preventScroll: true }); }); }
+  else if (d.week) { week = Number(d.week); repaint(`[aria-label="${b.getAttribute('aria-label')}"]`); }
+  else if (d.part) { part = d.part; repaint(`[data-part=${part}]`); }
   else if (d.hour) pickCourt(Number(d.hour));
   else if (d.find) findPlayer(d.find);
   else if (d.cancel) {

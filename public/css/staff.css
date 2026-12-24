@@ -24,9 +24,9 @@ h1 { font-size: 30px; } h2 { font-size: 21px; }
 .people button { width: 100%; display: flex; gap: 12px; align-items: center; text-align: left; min-height: 62px; padding: 7px 12px 7px 7px; border-radius: 22px; transition: background .15s; }
 .people button:hover, .people button[aria-current=true] { background: #ead5c1; box-shadow: var(--well); }
 .people small { color: var(--soft); font-size: 14px; display: block; }
-.face-s { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--sage); box-shadow: var(--clay-dark); overflow: hidden; } .face-s img { width: 78px; max-width: none; margin: -5px 0 0 -8px; }
+.face-s { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--sage); box-shadow: var(--clay-dark); overflow: hidden; } .face-s .clayme { width: 78px; max-width: none; margin: -5px 0 0 -8px; }
 .num { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.who { display: flex; align-items: center; gap: 16px; } .who > div { min-width: 0; } .who h2 { font-size: 31px; overflow-wrap: anywhere; } .who .face-s { width: 76px; height: 76px; } .who .face-s img { width: 123px; margin: -8px 0 0 -13px; }
+.who { display: flex; align-items: center; gap: 16px; } .who > div { min-width: 0; } .who h2 { font-size: 31px; overflow-wrap: anywhere; } .who .face-s { width: 76px; height: 76px; } .who .face-s .clayme { width: 123px; margin: -8px 0 0 -13px; }
 .member { background-color: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); --focus: var(--lime); } .member .muted { color: #cfdcc3; }
 .member .half { gap: 12px; padding-inline: 18px; } .member .half.far { padding-bottom: 26px; } .member .half.near { padding-top: 26px; } .member .well { width: 100%; max-width: 88px; justify-self: center; } .member .stampcourt { padding: 0 6px; }
 .stampbtn { min-height: 92px; font-size: 24px; border-radius: 40px 37px 43px 37px; } .stampbtn img { width: 60px; margin: -12px 0; transition: transform .4s var(--boing); } @media (hover: hover) { .stampbtn:hover img { transform: translateY(-9px) rotate(-25deg); } } .stampbtn:active img { transform: translateY(4px) scale(1.2, .75); }
@@ -71,7 +71,7 @@ h1 { font-size: 30px; } h2 { font-size: 21px; }
 @media (max-width: 900px) { .counter, .finding { grid-template-columns: minmax(0, 1fr); } .finding { padding: 22px 18px; } .empty { min-height: 0; } }
 @media (max-width: 560px) { .shell { padding-inline: 14px; } .bar { padding: 12px 14px; } .bar nav { order: 3; width: 100%; justify-content: space-between; gap: 0; } .bar nav button { padding: 0 9px; font-size: 14px; } .daynav h1 { width: 100%; font-size: 26px; } .daynav input { flex: 1 1 130px; min-width: 0; }
   .table { padding: 10px 8px; } .sheet { border-spacing: 5px; min-width: calc(50px + var(--n) * 72px); } .sheet th { font-size: 14px; } .sheet th:first-child { width: 48px; } .sheet button { white-space: normal; padding: 4px 5px; font-size: 14px; overflow-wrap: anywhere; }
-  .box { padding: 20px 16px; } .who { gap: 12px; } .who .face-s { width: 60px; height: 60px; } .who .face-s img { width: 97px; margin: -6px 0 0 -10px; } .who h2 { font-size: 25px; }
+  .box { padding: 20px 16px; } .who { gap: 12px; } .who .face-s { width: 60px; height: 60px; } .who .face-s .clayme { width: 97px; margin: -6px 0 0 -10px; } .who h2 { font-size: 25px; }
   .heat span { letter-spacing: -.03em; } .stampbtn { min-height: 84px; font-size: 21px; padding-inline: 14px; } .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .reward-row { grid-template-columns: 76px minmax(0, 1fr) 40px; gap: 8px; } .heat { gap: 9px 4px; grid-template-columns: 46px repeat(7, minmax(0, 1fr)); } .heat .cell { font-size: 14px; border-radius: 10px; } .member { padding: 18px 14px; } .member .half { gap: 7px; padding-inline: 9px; } .member .stampcourt { padding: 0 4px; } }
 
 /* poster */

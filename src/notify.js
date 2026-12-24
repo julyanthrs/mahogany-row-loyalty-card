@@ -22,7 +22,7 @@ export function createNotifier(db, { contact }) {
       req.on('close', () => {
         clearInterval(beat);
         set.delete(res);
-        if (!set.size) open.delete(memberId);
+        if (!set.size && open.get(memberId) === set) open.delete(memberId);
       });
     },
 
@@ -35,7 +35,9 @@ export function createNotifier(db, { contact }) {
 
     // Ends a member's live connections. Their phones reconnect, and signed-out ones land on the log-in page.
     hangUp(memberId) {
-      for (const res of open.get(memberId) || []) res.end();
+      const set = open.get(memberId);
+      open.delete(memberId); // first, so nothing is written to a connection that is closing
+      for (const res of set || []) res.end();
     },
 
     subscribe(memberId, sub) {

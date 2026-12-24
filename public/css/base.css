@@ -2,7 +2,7 @@
 @font-face { font-family: Pacifico; src: url(/vendor/pacifico/pacifico-latin-400-normal.woff2) format('woff2'); font-display: swap; }
 :root {
   --page: #ecdac9; --cream: #f7e9db; --ink: #14261b; --soft: #65412f; --line: #dcc3ae;
-  --forest: #1c3a29; --sage: #6d8f63; --lime: #bdd743; --wood: #7a432b; --pale: #f7e9db; --alert: #a5361f;
+  --forest: #1c3a29; --sage: #6d8f63; --lime: #bdd743; --wood: #7a432b; --pale: #f7e9db; --alert: #a5361f; --rosy: #f0c4b4; --rosy-ink: #8a2915;
   --focus: #1c3a29;
   --sans: 'Plus Jakarta Sans', system-ui, 'Segoe UI', sans-serif; --script: Pacifico, cursive;
   /* Clay: a soft shadow below, light catching the top edge, and shade rolling under the bottom edge. */
@@ -43,6 +43,7 @@ img { display: block; max-width: 100%; }
 .btn.go { background: var(--lime); box-shadow: var(--clay-lime); }
 .btn.deep { background: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); }
 .btn.warn { color: var(--alert); }
+.btn.rosy { background-color: var(--rosy); color: var(--rosy-ink); }
 .btn.small { min-height: 46px; padding: 8px 18px; font-size: 15px; }
 .btn.wide { width: 100%; }
 .btn:disabled { opacity: .55; }
@@ -122,3 +123,8 @@ dialog.sheet form { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
 @keyframes thud { 40% { transform: scale(1.16, 1.1); } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* a clay player: see-through pictures stacked in one frame */
+.clayme { position: relative; display: block; aspect-ratio: 260/284; } .clayme img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.seg { display: flex; gap: 4px; padding: 6px; border-radius: 26px 23px 27px 23px; background: #dfc6b1; box-shadow: var(--well); overflow-x: auto; scrollbar-width: none; }
+.seg button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; border-radius: 20px 18px 21px 18px; font-weight: 700; font-size: 15px; color: var(--soft); } .seg button[aria-pressed=true] { background: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); }

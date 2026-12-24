@@ -77,4 +77,8 @@ else {
       ${error}
       <button type="submit" class="btn go wide">Save and open my card</button>`, (f) => api('/api/reset', { token: reset, password: f.get('password') }));
   } else if (new URLSearchParams(location.search).has('login')) login();
+  else if (new URLSearchParams(location.search).has('deleted')) {
+    history.replaceState(null, '', '/');
+    dialog('<h2>Your account is deleted</h2><p>Your card and details are gone. You’re welcome back on court any time.</p><button type="button" class="btn deep" data-close>Close</button>');
+  }
 }
