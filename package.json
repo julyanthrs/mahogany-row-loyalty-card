@@ -1,0 +1,23 @@
+{
+  "name": "mahogany-loyalty-card",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Digital stamp card, court bookings and players' group for a pickleball court",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "demo": "node scripts/demo.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/pacifico": "^5.3.1",
+    "express": "^5.3.0",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
+    "web-push": "^4.0.0"
+  }
+}
