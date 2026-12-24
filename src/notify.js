@@ -33,6 +33,11 @@ export function createNotifier(db, { contact }) {
       }
     },
 
+    // Ends a member's live connections. Their phones reconnect, and signed-out ones land on the log-in page.
+    hangUp(memberId) {
+      for (const res of open.get(memberId) || []) res.end();
+    },
+
     subscribe(memberId, sub) {
       let host = '';
       try {

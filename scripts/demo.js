@@ -1,13 +1,13 @@
 // Runs the app with made-up customers and five weeks of bookings, in its own throwaway database.
 // These log-ins exist only in this demo:
-export const DEMO = { owner: 'demo-owner-pass', pin: '246810', member: '/open/demo-mika', second: '/open/demo-paolo' };
+export const DEMO = { owner: 'demo-owner-pass', pin: '246810', customer: 'demo-player', mika: '0917 000 0001', paolo: '0917 000 0002' };
 
 import os from 'node:os';
 import path from 'node:path';
 import { rmSync } from 'node:fs';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
-import { hashSecret, cardCode, token } from '../src/auth.js';
+import { hashSecret, cardCode } from '../src/auth.js';
 import { addVisit } from '../src/loyalty.js';
 import { local, addDays, dow } from '../src/time.js';
 
@@ -24,9 +24,10 @@ const LAST = ['Reyes', 'Cruz', 'Bautista', 'Garcia', 'Mendoza', 'Torres', 'Flore
 const now = Date.now();
 const s = db.settings();
 const today = local(now, s.timezone).date;
-const add = (name, phone, link) => Number(db.run('INSERT INTO members (code, link_token, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), link || token(24), name, phone, now - 40 * 864e5).lastInsertRowid);
-const mika = add('Mika Santos', '639170000001', 'demo-mika');
-const paolo = add('Paolo Lim', '639170000002', 'demo-paolo');
+const customerHash = await hashSecret(DEMO.customer); // every made-up customer has the same password
+const add = (name, phone) => Number(db.run('INSERT INTO members (code, password, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), customerHash, name, phone, now - 40 * 864e5).lastInsertRowid);
+const mika = add('Mika Santos', '639170000001');
+const paolo = add('Paolo Lim', '639170000002');
 const people = Array.from({ length: 58 }, (_, i) => add(`${FIRST[i % 20]} ${LAST[(i * 3 + Math.floor(i / 20)) % 8]}`, `63918${String(1000000 + i * 7919)}`));
 
 db.tx(() => {
@@ -50,7 +51,6 @@ db.run('INSERT INTO bookings (court, date, hour, member_id, created_at) VALUES (
 const port = Number(process.env.PORT) || 4310;
 createApp({ db, cookiePrefix: 'demo_' }).listen(port, '127.0.0.1', () => {
   console.log(`Demo running at http://localhost:${port}`);
-  console.log(`Customer (Mika):  http://localhost:${port}${DEMO.member}`);
-  console.log(`Customer (Paolo): http://localhost:${port}${DEMO.second}`);
+  console.log(`Customers: log in at http://localhost:${port} as Mika (${DEMO.mika}) or Paolo (${DEMO.paolo})`);
   console.log(`Counter/owner:    http://localhost:${port}/staff   (log-ins are at the top of scripts/demo.js)`);
 });

@@ -19,7 +19,7 @@ section h2 { font-size: 21px; }
 .front > div, .front > div > div { display: flex; flex-direction: column; } .front > div > div, .front .half { flex: 1; align-content: center; }
 .back { transform: rotateY(180deg); }
 .back > div { display: grid; justify-items: center; align-content: center; gap: 12px; text-align: center; }
-.back img { background: #fffaf4; border-radius: 22px; padding: 10px; width: min(214px, 100%); aspect-ratio: 1; box-shadow: 0 8px 14px -4px #0009; }
+.back img { scroll-margin-bottom: 150px; background: #fffaf4; border-radius: 22px; padding: 10px; width: min(214px, 100%); aspect-ratio: 1; box-shadow: 0 8px 14px -4px #0009; }
 .back b { font-size: 18px; } .back code { font: 700 18px var(--sans); letter-spacing: .14em; color: var(--lime); }
 .cardhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px 10px; }
 .cardhead .brand img { width: 142px; } .cardhead .brand { font-size: 22px; }
@@ -79,6 +79,7 @@ input:disabled + .mini { filter: grayscale(.8); opacity: .5; box-shadow: none; }
 .statue h1 { overflow-wrap: anywhere; max-width: 100%; order: 2; margin-top: 34px; font-size: 32px; } .statue p { order: 3; }
 @keyframes sway { 50% { transform: rotate(2.4deg) scale(1.015, .985); } }
 .setup { display: flex; gap: 16px; align-items: center; } .setup > img { width: 78px; margin-left: -4px; } .setup > div { flex: 1; display: grid; gap: 10px; justify-items: start; }
+.account { display: grid; gap: 12px; } .links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 20px; }
 .log li { display: flex; align-items: center; gap: 12px; padding: 9px 0; font-weight: 600; } .log span { margin-right: auto; } .log img { width: 30px; margin-left: -10px; }
 
 /* tab bar: the ball rolls along the groove to the open tab */
@@ -118,7 +119,7 @@ nav.tabs button[aria-current=page] { color: var(--forest); } nav.tabs button[ari
   .diorama { width: min(100%, 105vh); margin: 0; }
   body:has(nav.tabs) { padding-left: calc(104px + env(safe-area-inset-left)); }
   .wrap { padding-bottom: 28px; }
-  .flip { scroll-margin: 12px 0; }
+  .flip { scroll-margin: 12px 0; } .back img { scroll-margin-bottom: 0; }
   nav.tabs { inset: 0 auto 0 0; padding: 12px 0 12px calc(12px + env(safe-area-inset-left)); }
   nav.tabs > div { width: 92px; height: 100%; grid-template: repeat(4, 1fr) / 1fr; padding: 8px 8px 8px 24px; }
   nav.tabs > div::before { left: 10px; right: auto; top: 20px; bottom: 20px; width: 10px; height: auto; }

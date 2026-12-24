@@ -1,4 +1,4 @@
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, rally, scene, stampHalves, pellets, dialog } from './ui.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, rally, scene, stampHalves, pellets, passwordField, tel, dialog } from './ui.js';
 
 let me;
 let tab = 'card';
@@ -13,7 +13,7 @@ async function load() {
   try {
     me = await api('/api/me');
   } catch (e) {
-    if (e.status === 401) return location.replace('/');
+    if (e.status === 401) return location.replace('/?login');
     throw e;
   }
   document.title = `${me.business_name} card`;
@@ -64,7 +64,8 @@ function flip() {
   $('.front').inert = flipped;
   $('.back').inert = !flipped;
   $('[data-do=flip]').textContent = flipped ? 'Back to my stamps' : 'Show my QR code';
-  $('.flip').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (flipped) $('.back img').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  else $('.flip').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 // ---- Book ----
@@ -173,7 +174,30 @@ function drawMe() {
   pane('me').innerHTML = `<div class="statue"><img src="${player(me.name)}" alt=""><h1 class="script">${esc(me.name)}</h1><p class="muted">${plural(me.card.visits, 'visit')} to ${esc(me.business_name)}</p></div>
     ${phoneSetup()}
     ${me.history.length ? `<div class="slab"><h2>Your visits</h2><ul class="log">${me.history.map((v) => `<li><span>${new Date(v.at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>${v.stamps > 5 ? `+${v.stamps}` : `<span class="sr">${plural(v.stamps, 'stamp')}</span>${'<img src="/art/ball-s.webp" alt="">'.repeat(v.stamps)}`}</li>`).join('')}</ul></div>` : ''}
-    <p class="muted">New phone? Ask the counter to move your card to it.</p>`;
+    <div class="slab account"><h2>Your account</h2><p><b>${esc(tel(me.phone))}</b><br><span class="muted">Log in with this number and your password on any phone.</span></p>
+      <div class="actions"><button class="btn small" data-do="password">Change password</button><button class="btn warn small" data-do="logout">Log out</button></div></div>`;
+}
+function changePassword() {
+  const d = dialog(`<h2>Change password</h2><input type="hidden" autocomplete="username" value="${esc(tel(me.phone))}">
+    ${passwordField('current', 'Current password', 'current-password')}
+    ${passwordField('password', 'New password', 'new-password', 'At least 8 characters. Your other phones will be logged out.')}
+    <p class="error" role="alert"></p>
+    <button type="submit" class="btn deep wide">Save password</button><button type="button" class="linkish" data-close>Back</button>`, async (f) => {
+    try {
+      await api('/api/me/password', { current: f.get('current'), password: f.get('password') });
+    } catch (e) { $('.error', d).textContent = e.message; return false; }
+    if (canPush && Notification.permission === 'granted') savePush().catch(() => {});
+    toast('Password changed.');
+  }, 'sheet');
+}
+function logout() {
+  dialog(`<h2>Log out?</h2><p>Your stamps stay safe. Log back in with ${esc(tel(me.phone))} and your password.</p>
+    <div class="actions"><button type="button" class="btn" data-close>Stay</button><button type="submit" class="btn warn">Log out</button></div>`, async () => {
+    const sub = canPush && await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    await api('/api/logout', { endpoint: sub?.endpoint });
+    await sub?.unsubscribe().catch(() => {});
+    location.replace('/');
+  });
 }
 
 // ---- Navigation and actions ----
@@ -211,6 +235,8 @@ document.addEventListener('click', (e) => {
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
   if (d.go) show(d.go);
+  else if (d.do === 'password') changePassword();
+  else if (d.do === 'logout') logout();
   else if (d.day) { bookDate = d.day; busy(null, drawBook); }
   else if (d.hour) pickCourt(Number(d.hour));
   else if (d.find) findPlayer(d.find);
@@ -238,7 +264,10 @@ if (new URLSearchParams(location.search).has('new')) { history.replaceState(null
 
 const live = new EventSource('/api/me/live');
 let dropped = false;
-live.onerror = () => { dropped = true; };
+live.onerror = () => {
+  dropped = true;
+  if (live.readyState === EventSource.CLOSED) load().catch(() => {}); // logged out elsewhere: load() opens the log-in page
+};
 live.onopen = () => { if (dropped) { dropped = false; refresh().catch(() => {}); } };
 live.onmessage = async (m) => {
   const ev = JSON.parse(m.data);

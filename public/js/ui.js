@@ -15,6 +15,11 @@ export async function api(url, body) {
   return data;
 }
 
+export const tel = (p) => (/^63\d{10}$/.test(p) ? `0${p.slice(2, 5)} ${p.slice(5, 8)} ${p.slice(8)}` : `+${p}`);
+
+// A password box with a Show button. `kind` tells password managers what to fill in.
+export const passwordField = (name, label, kind, hint = '') => `<div class="field"><label for="f-${name}">${label}</label><span class="secret"><input id="f-${name}" name="${name}" type="password" autocomplete="${kind}" autocapitalize="none" maxlength="200" ${hint ? `aria-describedby="h-${name}"` : ''}><button type="button" data-peek aria-label="Show ${label.toLowerCase()}">Show</button></span>${hint ? `<small id="h-${name}">${hint}</small>` : ''}</div>`;
+
 let timer;
 export function toast(msg, bad = false) {
   let t = $('#toast');
@@ -129,7 +134,16 @@ export function dialog(html, onSubmit, cls = '') {
   d.innerHTML = `<form method="dialog">${html}</form>`;
   document.body.append(d);
   d.addEventListener('close', () => d.remove());
-  d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+  d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close();
+    const peek = e.target.closest('[data-peek]');
+    if (peek) {
+      const box = peek.previousElementSibling;
+      const hidden = box.type === 'password';
+      box.type = hidden ? 'text' : 'password';
+      peek.textContent = hidden ? 'Hide' : 'Show';
+      peek.setAttribute('aria-label', peek.getAttribute('aria-label').replace(/^\w+/, peek.textContent));
+    }
+  });
   $('form', d).addEventListener('submit', (e) => {
     e.preventDefault();
     busy($('[type=submit]', d), async () => {

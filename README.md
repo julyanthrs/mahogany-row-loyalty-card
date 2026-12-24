@@ -26,7 +26,7 @@ when it starts. The demo log-ins are at the top of `scripts/demo.js`.
 
 | Page | Who it's for |
 |---|---|
-| `/` | New customers, from the poster's QR code |
+| `/` | Customers: make a card, or log in with mobile number and password |
 | `/card` | A customer's card, bookings and group |
 | `/staff` | Counter (staff PIN), plus dashboard and settings (owner password) |
 
@@ -50,6 +50,10 @@ Don't put the data folder inside OneDrive or Dropbox: syncing a live database ca
 
 - **Apple/Google Wallet:** the card is saved to the phone's home screen, not to Wallet. Wallet passes need
   an Apple Developer account and a Google Wallet issuer account.
+- **Customer accounts:** one mobile number, one account. There's no text-message check, so the app can't prove a number
+  belongs to the person typing it. If someone used a customer's number, the owner can delete that card from the counter.
+- **Forgotten passwords:** open the customer's card at the counter, check it's them, and choose **Forgot password**.
+  They scan the code and pick a new one. It works once, for 15 minutes.
 - **iPhone notifications** only work after the customer adds the card to their Home Screen.
 - **Messenger:** Facebook doesn't let apps run group chats, so the group is built in. You can add a link to
   your own Messenger group in Settings.

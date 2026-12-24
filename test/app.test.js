@@ -5,6 +5,7 @@ import { createApp, phone } from '../src/app.js';
 
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
+const PW = 'rally-all-day';
 // Monday 4 Jan 2027, 3 PM in Manila
 const MON_3PM = Date.parse('2027-01-04T15:00:00+08:00');
 
@@ -37,7 +38,7 @@ async function world(t, start = MON_3PM) {
   let n = 0;
   w.join = async (name) => {
     const c = w.client();
-    const r = await c.post('/api/join', { name, phone: `0917000${String(1000 + n++)}`, consent: true });
+    const r = await c.post('/api/join', { name, phone: `0917000${String(1000 + n++)}`, password: PW, consent: true });
     assert.equal(r.status, 201, JSON.stringify(r.data));
     c.me = async () => (await c.get('/api/me')).data;
     c.id = (await w.staff.get(`/api/staff/code/${(await c.me()).code}`)).data.id;
@@ -176,23 +177,74 @@ test('who can do what', async (t) => {
   assert.equal((await nobody.post('/api/staff/login', { secret: '123456' })).status, 429);
 });
 
-test('a card can’t be claimed by typing someone’s number, but staff can move it', async (t) => {
+test('one number, one account, however it is typed', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana'); // 0917 000 1000
+  const other = w.client();
+  const card = { name: 'T', password: PW, consent: true };
+  for (const p of ['09170001000', '+63 917 000 1000', '9170001000', '+63 0917-000-1000', '0063 917 000 1000']) {
+    assert.equal((await other.post('/api/join', { ...card, phone: p })).status, 409, p);
+  }
+  assert.equal((await other.post('/api/join', { ...card, phone: '0917 000 100' })).status, 400, 'a digit short is a typo, not a new number');
+  const race = await Promise.all([1, 2, 3].map(() => w.client().post('/api/join', { ...card, phone: '0918 555 0000' })));
+  assert.deepEqual(race.map((r) => r.status).sort(), [201, 409, 409]);
+  assert.equal(w.db.get('SELECT COUNT(*) n FROM members').n, 2);
+  for (const bad of [{ consent: false }, { password: 'short' }, { password: '09185550001' }, { password: 'Password' }, { password: undefined }]) {
+    assert.equal((await other.post('/api/join', { ...card, phone: '0918 555 0001', ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await ana.me()).name, 'Ana');
+});
+
+test('log in with number and password on a new phone, and log out', async (t) => {
   const w = await world(t);
   const ana = await w.join('Ana');
   await ana.stamp();
-  const thief = w.client();
-  assert.equal((await thief.post('/api/join', { name: 'T', phone: '+63 917 000 1000', consent: true })).status, 409);
-  assert.equal((await thief.post('/api/join', { name: 'T', phone: '0918 555 0000' })).status, 400, 'consent needed');
-  const moved = await w.staff.post(`/api/staff/members/${ana.id}/move`);
-  assert.match(moved.data.qr, /^data:image\/png/);
-  assert.equal((await ana.get('/api/me')).status, 401, 'old phone signed out');
-  const link = w.db.get('SELECT link_token FROM members WHERE id = ?', ana.id).link_token;
   const phone2 = w.client();
-  assert.equal((await phone2.get(`/open/${link}`)).status, 302);
+  assert.equal((await phone2.post('/api/login', { phone: '0917 000 1000', password: 'not-it-at-all' })).status, 401);
+  assert.equal((await phone2.post('/api/login', { phone: '0917 999 9999', password: PW })).data.error, 'Wrong number or password.');
+  assert.equal((await phone2.post('/api/login', { phone: '+63 917 000 1000', password: PW })).status, 200);
   assert.equal((await phone2.get('/api/me')).data.card.pos, 1);
-  assert.equal((await phone2.get('/manifest.webmanifest')).data.start_url, `/open/${link}`);
-  assert.equal((await w.owner.post(`/api/staff/members/${ana.id}/delete`)).status, 200);
+  assert.ok(!JSON.stringify((await phone2.get('/api/me')).data).includes('password'));
+  assert.equal((await phone2.get('/manifest.webmanifest')).data.start_url, '/card');
+  const old = { ...phone2.jar };
+  assert.equal((await phone2.post('/api/logout')).status, 200);
+  phone2.jar.card = old.card;
+  assert.equal((await phone2.get('/api/me')).status, 401, 'the old cookie is dead');
+  assert.equal((await ana.get('/api/me')).status, 200, 'the other phone stays in');
+  const guess = w.client();
+  for (let i = 0; i < 8; i++) assert.equal((await guess.post('/api/login', { phone: '0917 000 1000', password: `guess-${i}-xx` })).status, 401);
+  assert.equal((await guess.post('/api/login', { phone: '0917 000 1000', password: PW })).status, 429);
+});
+
+test('changing or resetting a password logs out the other phones', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana');
+  const phone2 = w.client();
+  const login = (c, password) => c.post('/api/login', { phone: '0917 000 1000', password });
+  await login(phone2, PW);
+  assert.equal((await ana.post('/api/me/password', { current: 'wrong-one', password: 'brand-new-pw' })).status, 403);
+  assert.equal((await ana.post('/api/me/password', { current: PW, password: 'brand-new-pw' })).status, 200);
+  assert.equal((await ana.get('/api/me')).status, 200);
   assert.equal((await phone2.get('/api/me')).status, 401);
+  assert.equal((await login(phone2, PW)).status, 401);
+
+  assert.equal((await ana.post(`/api/staff/members/${ana.id}/reset`)).status, 401, 'only staff can start a reset');
+  const code = async () => (await w.staff.post(`/api/staff/members/${ana.id}/reset`)).data.url.split('#reset=')[1];
+  const first = await code();
+  const second = await code();
+  const phone3 = w.client();
+  const reset = (token, password = 'from-the-counter') => phone3.post('/api/reset', { token, password });
+  assert.equal((await reset(first)).status, 410, 'a newer code replaces the old one');
+  assert.equal((await reset(second, 'short')).status, 400);
+  const twice = await Promise.all([reset(second), reset(second)]);
+  assert.deepEqual(twice.map((r) => r.status).sort(), [200, 410], 'works once');
+  assert.equal((await phone3.get('/api/me')).status, 200);
+  assert.equal((await ana.get('/api/me')).status, 401);
+  const late = await code();
+  w.now += 16 * 60e3;
+  assert.equal((await reset(late)).status, 410, 'expires');
+  assert.equal((await w.owner.post(`/api/staff/members/${ana.id}/delete`)).status, 200);
+  assert.equal((await phone3.get('/api/me')).status, 401);
 });
 
 test('settings change the card, and an open card updates live', async (t) => {
@@ -214,6 +266,7 @@ test('settings change the card, and an open card updates live', async (t) => {
 });
 
 test('phone numbers are stored one way', () => {
-  for (const p of ['0917 123 4567', '+63 917 123 4567', '9171234567', '639171234567']) assert.equal(phone(p), '639171234567');
-  assert.throws(() => phone('123'));
+  for (const p of ['0917 123 4567', '+63 917 123 4567', '9171234567', '639171234567', '+63 (0) 917 123 4567']) assert.equal(phone(p), '639171234567');
+  assert.equal(phone('+1 415 555 0100'), '14155550100');
+  for (const p of ['123', '0917 123 456', '0917 123 45678', '02 8123 4567', '']) assert.throws(() => phone(p), p);
 });

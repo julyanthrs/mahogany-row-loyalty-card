@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Oops } from './errors.js';
-import { token, cardCode, hashSecret, checkSecret, startSession, readSession, limiter } from './auth.js';
+import { token, sha, cardCode, hashSecret, checkSecret, startSession, readSession, limiter } from './auth.js';
 import { local, addDays, isDate, monday, hourLabel, dayLabel } from './time.js';
 import { addVisit, undoVisit, redeem, cardOf, activePromo, occupancy, quietHours, stats } from './loyalty.js';
 import { createNotifier } from './notify.js';
@@ -34,13 +34,24 @@ const link = (v, name) => {
   } catch { /* reported below */ }
   throw new Oops(400, `${name} must be a full link starting with https://`);
 };
+// One number, one account: every way of typing a number has to end up as the same digits.
 export function phone(v) {
-  let d = String(v ?? '').replace(/\D/g, '');
-  if (/^09\d{9}$/.test(d)) d = `63${d.slice(1)}`;
-  else if (/^9\d{9}$/.test(d)) d = `63${d}`;
-  if (d.length < 8 || d.length > 15) throw new Oops(400, 'Enter a full mobile number, like 0917 123 4567.');
-  return d;
+  const raw = String(v ?? '').trim();
+  let d = raw.replace(/\D/g, '').replace(/^00/, '');
+  const abroad = /^(\+|00)/.test(raw) && !d.startsWith('63');
+  if (abroad && d.length >= 8 && d.length <= 15) return d;
+  d = d.replace(/^63/, '').replace(/^0/, '');
+  if (abroad || !/^9\d{9}$/.test(d)) throw new Oops(400, 'Enter a full mobile number, like 0917 123 4567.');
+  return `63${d}`;
 }
+const COMMON = new Set(['12345678', '123456789', '1234567890', '11111111', '00000000', '87654321', 'password', 'password1', 'qwertyui', 'qwerty123', 'iloveyou', 'pickleball']);
+const newPassword = (v, number) => {
+  if (typeof v !== 'string' || v.length < 8) throw new Oops(400, 'Use at least 8 characters for your password.');
+  if (v.length > 200) throw new Oops(400, 'That password is too long (200 characters at most).');
+  const digits = v.replace(/\D/g, '');
+  if (COMMON.has(v.toLowerCase()) || (digits.length === v.length && digits.endsWith(number.slice(-10)))) throw new Oops(400, 'That password is too easy to guess. Pick another one.');
+  return v;
+};
 const shortName = (name) => {
   const [first, ...rest] = name.split(' ');
   return rest.length ? `${first} ${rest.at(-1)[0].toUpperCase()}.` : first;
@@ -50,6 +61,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   const app = express();
   const note = createNotifier(db, { contact });
   const logins = limiter(8, 15 * 60e3, 'Too many wrong tries. Wait 15 minutes, then try again.');
+  const manyLogins = limiter(100, 15 * 60e3, 'Too many wrong tries. Wait 15 minutes, then try again.');
   const joins = limiter(60, 3600e3, 'Too many new cards from this connection. Try again in an hour.');
   app.set('trust proxy', trustProxy ? 1 : false);
   app.disable('x-powered-by');
@@ -82,7 +94,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   const asMember = (req, res, next) => {
     const s = readSession(db, cookies(req).card, clock());
     req.member = s?.member_id && db.get('SELECT * FROM members WHERE id = ?', s.member_id);
-    if (!req.member) throw new Oops(401, 'Open your card first.');
+    if (!req.member) throw new Oops(401, 'Log in first.');
     next();
   };
   const staffRole = (req) => {
@@ -122,35 +134,95 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     res.json({ ...publicInfo(), has_card: Boolean(s?.member_id), ready: Boolean(db.getKey('auth')) });
   });
 
-  app.post('/api/join', (req, res) => {
+  const TAKEN = 'That number already has a card.';
+  const openCard = (req, res, id) => setCookie(req, res, 'card', startSession(db, 'member', id, clock()));
+  const signOut = (id) => {
+    db.run('DELETE FROM sessions WHERE member_id = ?', id);
+    db.run('DELETE FROM push_subs WHERE member_id = ?', id);
+  };
+
+  app.post('/api/join', async (req, res) => {
     joins.check(req.ip, clock());
     const name = text(req.body.name, 'Name', 60);
     const number = phone(req.body.phone);
+    const password = newPassword(req.body.password, number);
     if (req.body.consent !== true) throw new Oops(400, 'Tick the box to agree before getting a card.');
-    if (db.get('SELECT 1 FROM members WHERE phone = ?', number)) {
-      throw new Oops(409, 'That number already has a card. Ask the counter to move it to this phone.');
-    }
+    const taken = () => { if (db.get('SELECT 1 FROM members WHERE phone = ?', number)) throw new Oops(409, TAKEN, { taken: true }); };
+    taken();
     joins.hit(req.ip, clock());
-    const m = db.run('INSERT INTO members (code, link_token, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), token(24), name, number, clock());
-    setCookie(req, res, 'card', startSession(db, 'member', m.lastInsertRowid, clock()));
+    const hash = await hashSecret(password);
+    taken(); // again, because someone may have joined with it while the password was being hashed
+    const m = db.run('INSERT INTO members (code, password, name, phone, created_at) VALUES (?,?,?,?,?)', cardCode(), hash, name, number, clock());
+    openCard(req, res, m.lastInsertRowid);
     res.status(201).json({ ok: true });
   });
 
-  // A member's private link. It also opens the right card after "Add to Home Screen" on iPhone.
-  app.get('/open/:token', (req, res) => {
-    const m = db.get('SELECT id FROM members WHERE link_token = ?', req.params.token);
-    if (!m) return res.redirect('/?link=expired');
-    setCookie(req, res, 'card', startSession(db, 'member', m.id, clock()));
-    res.set('Cache-Control', 'no-store').redirect('/card');
+  // Wrong tries are counted per person, per number and per connection. The last two are loose, because
+  // everyone at the court may share one Wi-Fi, and nobody should be able to lock someone else out easily.
+  const checkPassword = async (req, number, password) => {
+    const mine = `${number}|${req.ip}`;
+    logins.check(mine, clock());
+    manyLogins.check(number, clock());
+    manyLogins.check(req.ip, clock());
+    logins.hit(mine, clock()); // counted before the slow check, so parallel guesses can't slip through
+    manyLogins.hit(number, clock());
+    manyLogins.hit(req.ip, clock());
+    const m = db.get('SELECT id, password FROM members WHERE phone = ?', number);
+    if (!m || !(await checkSecret(String(password ?? '').slice(0, 200), m.password))) return null;
+    logins.clear(mine);
+    return m.id;
+  };
+  app.post('/api/login', async (req, res) => {
+    const id = await checkPassword(req, phone(req.body.phone), req.body.password);
+    if (!id) throw new Oops(401, 'Wrong number or password.');
+    openCard(req, res, id);
+    res.json({ ok: true });
+  });
+  app.post('/api/logout', asMember, (req, res) => {
+    db.run('DELETE FROM sessions WHERE token_hash = ?', sha(cookies(req).card));
+    if (req.body.endpoint) db.run('DELETE FROM push_subs WHERE endpoint = ? AND member_id = ?', String(req.body.endpoint), req.member.id);
+    res.clearCookie(`${cookiePrefix}card`, { path: '/' }).json({ ok: true });
+  });
+  app.post('/api/me/password', asMember, async (req, res) => {
+    const { id, phone: number } = req.member;
+    const password = newPassword(req.body.password, number);
+    if (!(await checkPassword(req, number, req.body.current))) throw new Oops(403, 'Your current password is wrong.');
+    const hash = await hashSecret(password);
+    db.tx(() => {
+      db.run('UPDATE members SET password = ? WHERE id = ?', hash, id);
+      db.run('DELETE FROM resets WHERE member_id = ?', id);
+      signOut(id);
+    });
+    openCard(req, res, id);
+    note.hangUp(id);
+    res.json({ ok: true });
+  });
+  // Forgotten password: the counter shows a QR code that works once, for 15 minutes.
+  app.post('/api/reset', async (req, res) => {
+    const key = sha(String(req.body.token || ''));
+    const find = () => {
+      const r = db.get('SELECT m.id, m.phone FROM resets r JOIN members m ON m.id = r.member_id WHERE r.token_hash = ? AND r.expires_at > ?', key, clock());
+      if (!r) throw new Oops(410, 'That code has expired or was already used. Ask the counter for a new one.');
+      return r;
+    };
+    const m = find();
+    const hash = await hashSecret(newPassword(req.body.password, m.phone));
+    db.tx(() => {
+      find();
+      db.run('UPDATE members SET password = ? WHERE id = ?', hash, m.id);
+      db.run('DELETE FROM resets WHERE member_id = ?', m.id);
+      signOut(m.id);
+    });
+    openCard(req, res, m.id);
+    note.hangUp(m.id);
+    res.json({ ok: true });
   });
 
   app.get('/manifest.webmanifest', (req, res) => {
     const s = db.settings();
-    const session = readSession(db, cookies(req).card, clock());
-    const m = session?.member_id && db.get('SELECT link_token FROM members WHERE id = ?', session.member_id);
     res.set('Cache-Control', 'no-store').type('application/manifest+json').send(JSON.stringify({
       name: `${s.business_name} card`, short_name: s.business_name.slice(0, 12), id: '/card', scope: '/',
-      start_url: m ? `/open/${m.link_token}` : '/', display: 'standalone', background_color: '#1c3a29', theme_color: '#1c3a29',
+      start_url: '/card', display: 'standalone', background_color: '#1c3a29', theme_color: '#1c3a29',
       icons: [192, 512].map((n) => ({ src: `/icons/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any maskable' })),
     }));
   });
@@ -172,7 +244,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       LEFT JOIN bookings b ON b.id = p.booking_id WHERE j.member_id = ? AND p.status != 'closed' AND (p.date > ? OR (p.date = ? AND p.hour >= ?)) ORDER BY p.date, p.hour`, m.id, t.date, t.date, t.hour);
     const promo = db.all('SELECT * FROM promos WHERE ended = 0 AND end_date >= ? ORDER BY start_date', t.date)[0];
     res.json({
-      ...publicInfo(), name: m.name, code: m.code, card: cardOf(db, m), regular: isRegular(m.id), today: t,
+      ...publicInfo(), name: m.name, phone: m.phone, code: m.code, card: cardOf(db, m), regular: isRegular(m.id), today: t,
       history: db.all('SELECT at, stamps FROM visits WHERE member_id = ? ORDER BY at DESC LIMIT 12', m.id),
       bookings: upcoming.map(bookingView),
       joined: joined.map((j) => ({ ...j, host: shortName(j.host) })),
@@ -433,19 +505,20 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     note.live([r.member_id], { type: 'redeemed', label: r.label });
     res.json({ member: staffView(memberFor(r.member_id)) });
   });
-  // New phone: signs out the old one and shows a QR code that opens the card on the new one.
-  app.post('/api/staff/members/:id/move', asStaff, async (req, res) => {
+  app.post('/api/staff/members/:id/reset', asStaff, async (req, res) => {
     const m = memberFor(req.params.id);
     const t = token(24);
     db.tx(() => {
-      db.run('UPDATE members SET link_token = ? WHERE id = ?', t, m.id);
-      db.run('DELETE FROM sessions WHERE member_id = ?', m.id);
-      db.run('DELETE FROM push_subs WHERE member_id = ?', m.id);
+      db.run('DELETE FROM resets WHERE member_id = ? OR expires_at < ?', m.id, clock());
+      db.run('INSERT INTO resets (token_hash, member_id, expires_at) VALUES (?,?,?)', sha(t), m.id, clock() + 15 * 60e3);
     });
-    res.json({ qr: await QRCode.toDataURL(`${origin(req)}/open/${t}`, { margin: 1, width: 480 }) });
+    const url = `${origin(req)}/#reset=${t}`; // after the #, so it never reaches server logs
+    res.json({ url, qr: await QRCode.toDataURL(url, { margin: 1, width: 480 }) });
   });
   app.post('/api/staff/members/:id/delete', asOwner, (req, res) => {
-    db.run('DELETE FROM members WHERE id = ?', memberFor(req.params.id).id);
+    const { id } = memberFor(req.params.id);
+    db.run('DELETE FROM members WHERE id = ?', id);
+    note.hangUp(id);
     res.json({ ok: true });
   });
 

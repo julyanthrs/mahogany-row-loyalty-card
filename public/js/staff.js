@@ -1,4 +1,4 @@
-import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, stampHalves, pellets, dialog } from './ui.js';
+import { $, $$, api, esc, toast, busy, hour, day, addDays, ago, dayList, times, plural, brand, player, prizeArt, stampHalves, pellets, tel, dialog } from './ui.js';
 
 const app = $('#app');
 let session;
@@ -58,7 +58,7 @@ async function find() {
   const rows = await api(`/api/staff/members?q=${encodeURIComponent(q)}`);
   if ($('#q')?.value.trim() !== q) return;
   $('#listname').textContent = q ? 'Results' : 'Recent';
-  $('#people').innerHTML = rows.map((m) => `<li><button data-open="${m.id}"><span class="face-s"><img src="${player(m.name)}" alt=""></span><span><b>${esc(m.name)}</b><small>+${esc(m.phone)}</small></span><span class="num">${m.pos}/${session.card_size}</span></button></li>`).join('')
+  $('#people').innerHTML = rows.map((m) => `<li><button data-open="${m.id}"><span class="face-s"><img src="${player(m.name)}" alt=""></span><span><b>${esc(m.name)}</b><small>${esc(tel(m.phone))}</small></span><span class="num">${m.pos}/${session.card_size}</span></button></li>`).join('')
     || `<li class="muted">${q ? 'No card matches that.' : 'No cards yet. Print the poster in Settings so customers can join.'}</li>`;
 }
 function drawMember(fresh = 0) {
@@ -66,11 +66,11 @@ function drawMember(fresh = 0) {
   if (!el) return;
   if (!member) { el.innerHTML = '<div class="slab dark box empty"><img src="/art/player1.webp" alt=""><h2>No card open</h2><p class="muted">Scan a customer’s QR code or pick a name.</p></div>'; return; }
   const m = member;
-  el.innerHTML = `<div class="slab dark box member"><div class="who"><span class="face-s"><img src="${player(m.name)}" alt=""></span><div><h2>${esc(m.name)}</h2><p class="muted">+${esc(m.phone)}, ${plural(m.card.visits, 'visit')}${m.last ? `, last stamped ${ago(m.last.at)}` : ''}</p></div><span class="num">${m.card.pos} of ${m.card.size}</span></div>
+  el.innerHTML = `<div class="slab dark box member"><div class="who"><span class="face-s"><img src="${player(m.name)}" alt=""></span><div><h2>${esc(m.name)}</h2><p class="muted">${esc(tel(m.phone))}, ${plural(m.card.visits, 'visit')}${m.last ? `, last stamped ${ago(m.last.at)}` : ''}</p></div><span class="num">${m.card.pos} of ${m.card.size}</span></div>
     ${m.card.rewards.map((r) => `<div class="give"><img src="${prizeArt(r.label)}" alt=""><span>${esc(r.label)}</span><button class="btn small" data-redeem="${r.id}" data-label="${esc(r.label)}">Use reward</button></div>`).join('')}
     <div class="stampcourt">${stampHalves(session, m.card.pos, fresh)}</div>
     <button class="btn go wide stampbtn" data-do="stamp"><img src="/art/ball-s.webp" alt="">${m.next_stamps > 1 ? `Add ${m.next_stamps} stamps (${times(m.next_stamps).toLowerCase()} time)` : 'Add stamp'}</button>
-    <div class="links">${m.can_undo ? '<button class="linkish" data-do="undo">Undo last stamp</button>' : ''}<button class="linkish" data-do="move">Move to a new phone</button>${session.role === 'owner' ? '<button class="linkish" data-do="delete">Delete card</button>' : ''}</div></div>`;
+    <div class="links">${m.can_undo ? '<button class="linkish" data-do="undo">Undo last stamp</button>' : ''}<button class="linkish" data-do="reset">Forgot password</button>${session.role === 'owner' ? '<button class="linkish" data-do="delete">Delete card</button>' : ''}</div></div>`;
 }
 async function openMember(url) {
   member = await api(url);
@@ -226,8 +226,8 @@ document.addEventListener('click', (e) => {
     logout: async () => { await api('/api/staff/logout', {}); await start(); },
     scan, stopscan: resetCam, stamp: () => stamp(false),
     undo: async () => { member = (await api(`/api/staff/members/${member.id}/undo`, {})).member; drawMember(); await find(); toast('Last stamp undone.'); },
-    move: () => { const { id, name } = member; dialog(`<h2>Move ${esc(name)}’s card?</h2><p>This signs out their old phone. Check that it’s really them first.</p><div class="actions"><button type="button" class="btn" data-close>Back</button><button type="submit" class="btn go">Move card</button></div>`,
-      async () => { const { qr } = await api(`/api/staff/members/${id}/move`, {}); dialog(`<h2>Scan with the new phone</h2><img src="${qr}" alt="QR code that opens the card" style="width:100%"><p class="muted">Only show this to ${esc(name)}. It opens their card.</p><button type="button" class="btn go" data-close>Done</button>`); }); },
+    reset: () => { const { id, name, phone } = member; dialog(`<h2>New password for ${esc(name)}?</h2><p>Check that it’s really them first. Ask for their number (${esc(tel(phone))}) and call it, or look at an ID.</p><div class="actions"><button type="button" class="btn" data-close>Back</button><button type="submit" class="btn go">Show the code</button></div>`,
+      async () => { const { qr } = await api(`/api/staff/members/${id}/reset`, {}); dialog(`<h2>Scan with ${esc(name)}’s phone</h2><img src="${qr}" alt="QR code to choose a new password" style="width:100%"><p class="muted">It works once, for 15 minutes. They pick the new password on their own phone.</p><button type="button" class="btn go" data-close>Done</button>`); }); },
     delete: () => { const { id, name } = member; dialog(`<h2>Delete ${esc(name)}’s card?</h2><p>Their stamps, rewards, bookings and posts go too. This can’t be undone.</p><div class="actions"><button type="button" class="btn" data-close>Keep it</button><button type="submit" class="btn warn">Delete card</button></div>`,
       async () => { await api(`/api/staff/members/${id}/delete`, {}); await counter(); toast('Card deleted.'); }); },
     promo: promoDialog,
