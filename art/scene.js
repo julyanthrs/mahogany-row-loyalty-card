@@ -53,6 +53,14 @@ function gift(){const b=M(new RoundedBoxGeometry(1.7,1.25,1.7,10,.22),C.sage),l=
 function bell(){const b=M(lathe([[0,1.15],[.35,1.08],[.62,.7],[.7,.1],[.85,-.45],[1.08,-.72],[1.02,-.88],[.6,-.86],[0,-.8]].reverse()),C.lime),c=M(new THREE.SphereGeometry(.3,40,30),C.wood),t=M(new THREE.TorusGeometry(.2,.09,16,40),C.wood);at(c,0,-.98,0);at(t,0,1.28,0);const g=G(b,c,t);g.rotation.z=-.22;return g}
 function calendar(){const b=M(new RoundedBoxGeometry(2.2,2.1,.5,10,.24),C.cream),h=M(new RoundedBoxGeometry(2.24,.62,.58,10,.24),C.dark);at(h,0,.78,0);const g=G(b,h);[-.55,.55].forEach(x=>{const r=M(new THREE.CapsuleGeometry(.1,.38,8,24),C.wood);g.add(at(r,x,1.12,.1))});
   for(let y=0;y<3;y++)for(let x=0;x<4;x++){const on=x===2&&y===1;const d=M(new RoundedBoxGeometry(.3,.28,.16,6,.08),on?C.lime:C.sage);if(on)d.scale.setScalar(1.3);g.add(at(d,-.69+x*.46,.18-y*.42,.27))}return g}
+function newcard(){const g=G(M(new RoundedBoxGeometry(2.7,1.75,.3,10,.15),C.cream));const band=M(new RoundedBoxGeometry(2.74,.5,.34,10,.15),C.dark);g.add(at(band,0,.62,0));
+  for(let y=0;y<2;y++)for(let x=0;x<4;x++){const on=y*4+x<3,d=M(new THREE.SphereGeometry(.2,40,30),on?C.lime:'#d3b79f');d.scale.z=on?.62:.3;g.add(at(d,-.93+x*.52,.06-y*.5,.16))}
+  const a=M(new RoundedBoxGeometry(1.02,.36,.36,8,.16),C.lime),b=M(new RoundedBoxGeometry(.36,1.02,.36,8,.16),C.lime),p=G(a,b);at(p,1.18,-.72,.38);g.add(p);g.rotation.z=.1;return g}
+function key(){const r=M(new THREE.TorusGeometry(.56,.23,30,80),C.lime),s=M(new RoundedBoxGeometry(.34,1.75,.34,10,.16),C.lime),a=M(new RoundedBoxGeometry(.62,.3,.32,8,.13),C.lime),b=M(new RoundedBoxGeometry(.48,.3,.32,8,.13),C.lime),t=M(new THREE.TorusGeometry(.3,.09,20,50),C.wood);
+  at(r,0,.85,0);at(s,0,-.5,0);at(a,.32,-1.18,0);at(b,.26,-.72,0);at(t,-.34,1.42,.1);t.rotation.y=.8;const g=G(r,s,a,b,t);g.rotation.z=-.62;return g}
+function clipboard(){const b=M(new RoundedBoxGeometry(1.95,2.45,.28,10,.14),C.wood),p=M(new RoundedBoxGeometry(1.6,2,.2,10,.09),C.cream),c=M(new RoundedBoxGeometry(.86,.36,.34,10,.15),C.dark);at(p,0,-.1,.12);at(c,0,1.16,.16);const g=G(b,p,c);
+  [.5,-.08,-.66].forEach((y,i)=>{const d=M(new THREE.SphereGeometry(.16,36,26),i<2?C.lime:'#d3b79f');d.scale.z=.55;g.add(at(d,-.5,y,.24),at(M(new RoundedBoxGeometry(i===1?.62:.8,.17,.14,8,.07),C.sage),i===1?.13:.22,y,.23))});g.rotation.z=-.1;return g}
+function tablet(){const b=M(new RoundedBoxGeometry(2.6,1.9,.3,10,.15),C.dark),s=M(new RoundedBoxGeometry(2.14,1.46,.16,10,.07),C.sage),st=M(new RoundedBoxGeometry(1.5,.3,.95,10,.13),C.wood);at(s,0,0,.12);at(st,0,-1.02,-.1);const o=ball(.46);at(o,0,.04,.34);return G(b,s,st,o)}
 function tree(h=1.5,c=C.sage){const t=M(lathe([[0,0],[.2,0],[.13,h*.4],[.12,h*.8],[0,h*.85]],36),C.wood);const g=G(t);[[0,h,0,.6],[.38,h*.82,.1,.42],[-.36,h*.86,-.08,.44],[.05,h*.95,.34,.4],[.05,h*1.35,-.05,.42]].forEach(([x,y,z,r])=>g.add(at(M(new THREE.SphereGeometry(r,40,30),c,{lump:.09,freq:3}),x,y,z)));return g}
 function player(body,band,ry){
   const b=M(lathe([[0,0],[.3,.02],[.36,.2],[.32,.55],[.22,.82],[0,.92]],48),body),h=M(new THREE.SphereGeometry(.27,48,36),body);at(h,0,1.1,0);
@@ -87,6 +95,10 @@ export const defs={
  gift:{s:[512,512],cam:{pos:[3.2,3,7.5],look:[0,.38,0],fov:22},o:gift},
  bell:{s:[384,384],cam:{pos:[.6,.5,9],look:[0,.12,0],fov:19.5},o:bell},
  calendar:{s:[384,384],cam:{pos:[-2.6,1.4,8.4],look:[0,.08,0],fov:19.5},o:calendar},
+ newcard:{s:[384,384],cam:{pos:[1.8,1.2,8.8],look:[.2,-.08,0],fov:22},o:newcard},
+ key:{s:[384,384],cam:{pos:[1,.6,9],look:[0,.24,0],fov:23},o:key},
+ clipboard:{s:[384,384],cam:{pos:[1.8,.9,8.8],look:[0,.02,0],fov:19},o:clipboard},
+ tablet:{s:[384,384],cam:{pos:[1.8,1.2,8.8],look:[0,-.06,0],fov:19.5},o:tablet},
  tree:{s:[384,512],cam:{pos:[0,1.6,9],look:[0,1.05,0],fov:16.5},o:()=>tree()},
  logo:{key:3,amb:1.7,s:[1500,820],cam:{pos:[-.9,-.9,22],look:[0,0,0],fov:13.6},o:()=>logo(svgs.logo)},
  icon:{s:[512,512],cam:{pos:[0,0,12],look:[0,0,0],fov:22.6},amb:1.3,bg:'#1c3a29',o:()=>icon(svgs.m)},
@@ -154,7 +166,22 @@ export const CLOTHES={
   for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),y=p.getY(i),k=1+.055*Math.cos(Math.atan2(z,x)*n)*THREE.MathUtils.smoothstep(.5-y,0,.3);p.setX(i,x*k);p.setZ(i,z*k)}g.computeVertexNormals();const sk=M(g,c);sk.material.side=THREE.DoubleSide;
   return[wrap(.44,.8,c),sk,ring(.49,other(c),.03,.03),ring(.79,other(c),.016,.028)]},
  overalls:c=>{const o=other(c),st=s=>strap([[s*.13,.63,.335],[s*.15,.74,.275],[s*.165,.82,.17],[s*.15,.845,.04],[s*.13,.78,-.2]],.03,c);
-  return[wrap(.02,.42,c,.045),ring(.42,c,.026,.035),front(box(.34,.27,.05,c,.024),0,.53,.035),front(box(.17,.1,.03,c,.014),0,.5,.072),st(1),st(-1),front(dot(.034,o),.125,.625,.07),front(dot(.034,o),-.125,.625,.07)]}};
+  return[wrap(.02,.42,c,.045),ring(.42,c,.026,.035),front(box(.34,.27,.05,c,.024),0,.53,.035),front(box(.17,.1,.03,c,.014),0,.5,.072),st(1),st(-1),front(dot(.034,o),.125,.625,.07),front(dot(.034,o),-.125,.625,.07)]},
+ tank:c=>{const o=other(c),st=s=>strap([[s*.13,.66,.285],[s*.15,.76,.225],[s*.155,.83,.1],[s*.15,.83,-.04],[s*.13,.7,-.25]],.036,c);return[wrap(.2,.7,c),st(1),st(-1),ring(.69,o,.017,.03),ring(.225,o,.018,.03)]},
+ jersey:c=>{const o=other(c),n=new THREE.Shape();[[-.085,.13],[.09,.13],[.09,.075],[.01,-.13],[-.055,-.13],[.02,.07],[-.085,.07]].forEach((q,i)=>n[i?'lineTo':'moveTo'](...q));n.closePath();
+  return[wrap(.2,.82,c),...sleeve(c),front(M(puff(n,.012,.02,8),o),0,.49,.032),ring(.8,o,.022,.03),ring(.26,o,.018,.024),ring(.225,o,.012,.03),...arms(()=>{const t=M(new THREE.TorusGeometry(.115,.022,12,40),o);t.rotation.x=Math.PI/2;return at(t,0,.02,0)})]},
+ varsity:c=>{const o=other(c),btn=[.68,.57,.46,.35].map(y=>front(dot(.024,o),.045,y,.045)),m=mark(svgs.m,.13,o,.03);
+  return[wrap(.19,.82,c,.05),...sleeve(o,-.13,.126),ring(.205,o,.034,.036),ring(.795,o,.032,.026),...[.7,.59,.48,.37,.28].map(y=>front(box(.014,.13,.02,o,.007),0,y,.046)),...btn,G(front(m,-.13,.6,.052)),...arms(()=>{const t=M(new THREE.TorusGeometry(.105,.03,12,40),c);t.rotation.x=Math.PI/2;return at(t,0,-.12,0)})]},
+ track:c=>{const o=other(c),col=ring(.8,c,.05,.03);col.scale.z=1.5;return[wrap(.02,.3,c,.04),wrap(.2,.82,c,.052),ring(.215,c,.028,.042),...sleeve(c,-.13,.124),col,...[.74,.65,.56,.47,.38,.29].map(y=>front(box(.026,.115,.022,o,.01),0,y,.05)),front(dot(.026,o),0,.755,.075),...arms(()=>G(...[.04,-.04].map(y=>{const t=M(new THREE.TorusGeometry(.12,.015,12,40),o);t.rotation.x=Math.PI/2;return at(t,0,y,0)}))),ring(.62,o,.014,.05),ring(.575,o,.014,.05)]},
+ sweater:c=>{const o=other(c),zig=(y,h)=>{const n=16,pts=[];for(let i=0;i<n*2;i++){const a=i*Math.PI/n,Y=y+(i%2?h:-h),R=girth(Y)+.052;pts.push(new THREE.Vector3(Math.sin(a)*R,Y,Math.cos(a)*R))}return M(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts,true,'catmullrom',.15),420,.016,10,true),o)};
+  const nk=M(new THREE.TorusGeometry(.2,.062,20,72),c);nk.rotation.x=Math.PI/2;nk.scale.z=1.35;at(nk,0,.845,0);return[wrap(.18,.82,c,.05),ring(.195,c,.034,.042),...sleeve(c,-.13,.13),nk,zig(.5,.05),ring(.61,o,.015,.05),ring(.39,o,.015,.05)]},
+ vest:c=>{const o=other(c),n=5,p=[[girth(.2)-.03,.22]];for(let i=0;i<=60;i++){const y=.18+.62*i/60;p.push([girth(y)+.045+.042*Math.abs(Math.sin(i/60*Math.PI*n)),y])}p.push([.2,.82]);const g=new THREE.LatheGeometry(p.map(q=>new THREE.Vector2(...q)),110),m=M(g,c);m.material.side=THREE.DoubleSide;const col=M(new THREE.TorusGeometry(.215,.058,20,72),c);col.rotation.x=Math.PI/2;col.scale.z=1.5;at(col,0,.835,0);
+  return[m,col,...[.75,.66,.57,.48,.39,.3,.23].map(y=>front(box(.034,.11,.03,o,.014),0,y,.082)),front(dot(.03,o),0,.79,.1)]},
+ island:c=>{const o=other(c),fl=(x,y,k=1)=>{const g=G(...[0,1,2,3,4].map(i=>{const a=i*Math.PI*.4+x*9,d=dot(.028*k,o);return at(d,Math.sin(a)*.038*k,Math.cos(a)*.038*k,0)}),at(dot(.018*k,c),0,0,.012));return front(g,x,y,.056)};
+  const flap=s=>{const h=new THREE.Shape();h.moveTo(0,-.05);h.lineTo(s*.19,.04);h.lineTo(s*.15,-.13);h.closePath();return front(M(puff(h,.012,.022,8),c),s*.025,.76,.034)};
+  return[wrap(.19,.82,c,.04,.02),...sleeve(c,-.01,.128),flap(1),flap(-1),fl(-.17,.6),fl(.15,.52,1.15),fl(-.07,.4,1.1),fl(.19,.33),fl(-.24,.32,.9),fl(.03,.27,.85),fl(-.27,.49,.8),fl(.25,.65,.75)]},
+ barong:c=>{const o=other(c),sew=(x,r)=>strap([.7,.6,.5,.4,.3].map(y=>{const R=girth(y)+.045;return[x,y,Math.sqrt(R*R-x*x)]}),r,o),dia=[.64,.54,.44,.34].flatMap(y=>[-1,1].map(s=>{const b=front(box(.044,.044,.02,o,.008),s*.085,y,.042);b.rotateZ(Math.PI/4);return b}));
+  const nk=M(new THREE.TorusGeometry(.212,.04,18,72),c);nk.rotation.x=Math.PI/2;nk.scale.z=1.4;at(nk,0,.825,0);return[wrap(.14,.82,c,.045,.015),...sleeve(c,-.13,.122),nk,sew(.14,.011),sew(-.14,.011),sew(.032,.009),sew(-.032,.009),...dia,...[.71,.61,.51].map(y=>front(dot(.017,o),0,y,.05)),...arms(()=>{const t=M(new THREE.TorusGeometry(.112,.016,12,40),o);t.rotation.x=Math.PI/2;return at(t,0,-.09,0)})]}};
 const dome=(c,r=.297,a=1.32)=>{const m=M(new THREE.SphereGeometry(r,64,40,0,Math.PI*2,0,a),c);m.material.side=THREE.DoubleSide;return m};
 const peak=c=>{const s=new THREE.Shape();s.moveTo(-.28,-.02);s.bezierCurveTo(-.33,.22,-.2,.37,0,.37);s.bezierCurveTo(.2,.37,.33,.22,.28,-.02);s.bezierCurveTo(.17,.1,-.17,.1,-.28,-.02);const m=M(puff(s,.016,.028,10),c);m.rotation.x=Math.PI/2-.1;return at(m,0,.115,.14)};
 const hat=(tilt,...o)=>{const g=G(...o);g.rotation.x=tilt;return[at(g,0,1.1,0)]};
@@ -168,10 +195,15 @@ export const HATS={
  crown:c=>{const n=6,g=new THREE.CylinderGeometry(.262,.236,.2,240,20,true),p=g.attributes.position;for(let i=0;i<p.count;i++){const k=(p.getY(i)+.1)/.2,a=Math.atan2(p.getZ(i),p.getX(i))+Math.PI/2;p.setY(i,-.1+k*(.09+.17*(1-Math.abs(Math.sin(a*n/2)))))}g.computeVertexNormals();const m=M(g,c);m.material.side=THREE.DoubleSide;
   const edge=[...Array(241)].map((_,i)=>{const a=i*Math.PI/120,y=.09+.17*(1-Math.abs(Math.sin((a+Math.PI/2)*n/2)));return new THREE.Vector3(Math.cos(a)*.26,y-.1,Math.sin(a)*.26)}),lip=M(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge.slice(0,-1),true),480,.016,10,true),c);
   const e=M(new THREE.TorusGeometry(.238,.04,16,64),c);e.rotation.x=Math.PI/2;const gem=[-.6,0,.6].map(a=>{const d=dot(.034,other(c));d.rotation.y=a;return at(d,Math.sin(a)*.272,.17,Math.cos(a)*.272)});
-  const tips=[...Array(n)].map((_,i)=>{const a=i*Math.PI/3-Math.PI/2;return at(M(new THREE.SphereGeometry(.042,24,18),other(c)),Math.cos(a)*.262,.42,Math.sin(a)*.262)});return hat(-.1,at(m,0,.25,0),at(lip,0,.25,0),at(e,0,.17,0),...gem,...tips)}};
+  const tips=[...Array(n)].map((_,i)=>{const a=i*Math.PI/3-Math.PI/2;return at(M(new THREE.SphereGeometry(.042,24,18),other(c)),Math.cos(a)*.262,.42,Math.sin(a)*.262)});return hat(-.1,at(m,0,.25,0),at(lip,0,.25,0),at(e,0,.17,0),...gem,...tips)},
+ sunhat:c=>{const m=M(lathe([[.27,.075],[.5,-.005],[.56,.0],[.565,.022],[.5,.04],[.3,.105],[.272,.16],[.25,.27],[.17,.335],[0,.345]],96),c,{lump:.04});m.material.side=THREE.DoubleSide;const t=M(new THREE.TorusGeometry(.283,.034,16,72),other(c));t.rotation.x=Math.PI/2;t.scale.z=1.2;return hat(-.24,at(m,0,.07,0),at(t,0,.185,0))},
+ flowers:c=>{const o=other(c),r=M(new THREE.TorusGeometry(.262,.026,14,72),DYE.sage);r.rotation.x=Math.PI/2;const fl=[-2.4,-1.7,-1.05,-.52,0,.52,1.05,1.7,2.4,3.14].map((a,i)=>{const k=i%2?.8:1.08,g=G(...[0,1,2,3,4].map(j=>{const b=j*Math.PI*.4,d=dot(.043*k,i%2?o:c);return at(d,Math.sin(b)*.052*k,Math.cos(b)*.052*k,0)}),at(dot(.032*k,i%2?c:o),0,0,.026));g.rotation.set(-.3,a,0,'YXZ');return at(g,Math.sin(a)*.285,.01,Math.cos(a)*.285)});return hat(-.16,at(r,0,.15,0),at(G(...fl),0,.155,0))},
+ ears:c=>{const b=M(new THREE.TorusGeometry(.276,.03,14,60,Math.PI),c),ear=s=>{const e=M(new THREE.SphereGeometry(.1,40,30),c);e.scale.set(.8,2.1,.5);const i=M(new THREE.SphereGeometry(.07,36,26),other(c));i.scale.set(.7,2.1,.4);const g=G(at(e,0,.17,0),at(i,0,.16,.032));g.rotation.set(-.06,0,-s*.24);return at(g,s*.12,.24,0)};return hat(0,b,ear(1),ear(-1))}};
 const EYES={
  round:()=>{const c=DYE.dark,r=[-.105,.105].map(x=>at(M(new THREE.TorusGeometry(.08,.016,14,48),c),x,1.1,.285));return[...r,strap([[-.03,1.115,.29],[0,1.125,.297],[.03,1.115,.29]],.014,c),strap([[.183,1.11,.27],[.25,1.12,.16],[.28,1.12,.02]],.014,c),strap([[-.183,1.11,.27],[-.25,1.12,.16],[-.28,1.12,.02]],.014,c)]},
- shades:()=>{const c='#1d2a22',r=[-.105,.105].map(x=>{const s=new THREE.Shape(),k=x>0?1:-1;s.moveTo(-.085,.05);s.lineTo(.085,.05);s.bezierCurveTo(.09,-.03,.05,-.075,0,-.075);s.bezierCurveTo(-.05,-.075,-.09,-.03,-.085,.05);const m=M(puff(s,.01,.018,8),c,{lump:.004});m.material.roughness=.25;m.material.clearcoat=.8;m.rotation.y=k*.28;return at(m,x,1.105,.27)});return[...r,strap([[-.04,1.14,.29],[0,1.145,.3],[.04,1.14,.29]],.016,c),strap([[.18,1.14,.26],[.25,1.14,.16],[.28,1.13,.02]],.015,c),strap([[-.18,1.14,.26],[-.25,1.14,.16],[-.28,1.13,.02]],.015,c)]}};
+ shades:()=>{const c='#1d2a22',r=[-.105,.105].map(x=>{const s=new THREE.Shape(),k=x>0?1:-1;s.moveTo(-.085,.05);s.lineTo(.085,.05);s.bezierCurveTo(.09,-.03,.05,-.075,0,-.075);s.bezierCurveTo(-.05,-.075,-.09,-.03,-.085,.05);const m=M(puff(s,.01,.018,8),c,{lump:.004});m.material.roughness=.25;m.material.clearcoat=.8;m.rotation.y=k*.28;return at(m,x,1.105,.27)});return[...r,strap([[-.04,1.14,.29],[0,1.145,.3],[.04,1.14,.29]],.016,c),strap([[.18,1.14,.26],[.25,1.14,.16],[.28,1.13,.02]],.015,c),strap([[-.18,1.14,.26],[-.25,1.14,.16],[-.28,1.13,.02]],.015,c)]},
+ hearts:()=>{const c='#c4553f',r=[-.108,.108].map(x=>{const s=new THREE.Shape();s.moveTo(0,-.085);s.bezierCurveTo(-.13,.0,-.1,.09,-.045,.085);s.bezierCurveTo(-.015,.082,0,.06,0,.045);s.bezierCurveTo(0,.06,.015,.082,.045,.085);s.bezierCurveTo(.1,.09,.13,0,0,-.085);const m=M(puff(s,.01,.02,8),c,{lump:.004});m.material.roughness=.25;m.material.clearcoat=.8;m.rotation.y=x>0?.28:-.28;return at(m,x,1.105,.275)});return[...r,strap([[-.04,1.13,.295],[0,1.135,.303],[.04,1.13,.295]],.015,c),strap([[.18,1.13,.26],[.25,1.13,.16],[.28,1.13,.02]],.014,c),strap([[-.18,1.13,.26],[-.25,1.13,.16],[-.28,1.13,.02]],.014,c)]},
+ goggles:()=>{const f=DYE.cream,l='#e0913a',b=M(new THREE.TorusGeometry(.272,.032,14,72),DYE.dark);b.rotation.x=Math.PI/2;b.scale.z=1.5;at(b,0,1.11,0);const s=rr(.4,.17,.08),fr=M(puff(s,.03,.03,8),f),gl=M(puff(rr(.33,.105,.05),.03,.024,8),l,{lump:.003});gl.material.roughness=.2;gl.material.clearcoat=.9;return[b,at(fr,0,1.105,.24),at(gl,0,1.105,.272)]}};
 const PIECES={...CLOTHES,...HATS,...EYES,paddle:c=>{const p=paddle(c,C.cream);p.scale.setScalar(.21);p.rotation.set(-.15,0,-.5);return[at(p,.68,1.08,.34)]}};
 const bare=c=>{const g=player(c,C.wood,0);g.children.splice(-1);g.children.splice(2,1);return g};
 const picture=(w,h,f)=>{const cv=document.createElement('canvas');cv.width=w;cv.height=h;const x=cv.getContext('2d'),im=x.createImageData(w,h);for(let j=0;j<h;j++)for(let i=0;i<w;i++)f(((h-1-j)*w+i)*4,(j*w+i)*4,im.data);x.putImageData(im,0,0);
@@ -187,4 +219,20 @@ export async function wear(piece,dyes,N=96){
     out[EYES[piece]?piece:piece+'-'+n]=picture(w,h,(s,t,D)=>{const A=Math.min(1,px[s+3]);let q=0;if(lit[s+3]>.02){const a=tm(lit[s]/lit[s+3])+tm(lit[s+1]/lit[s+3]),b=tm(shaded[s]/lit[s+3])+tm(shaded[s+1]/lit[s+3]);q=Math.max(0,1-b/a)*Math.min(1,lit[s+3]);if(q<.012)q=0}
       const T=A+q*(1-A);if(T>.002){const dk=[24,20,12];for(let k=0;k<3;k++)D[t+k]=((A>.002?tm(px[s+k]/A)*A:0)+dk[k]*q*(1-A))/T;D[t+3]=T*255}})}
   return out}
-window.wear=wear;window.render=render;window.ready=true;
+// For colors from the wheel: the dyed part alone in plain grey, and its trim in a picture of its own. The app dyes the grey one.
+const GREY='#b3b3b3';
+export async function tint(piece,N=96){
+  svgs.m??=await(await fetch('m.svg')).text();const d=defs.p1h,[w,h]=d.s,cam=new THREE.PerspectiveCamera(d.cam.fov,w/h,.1,100);cam.position.set(...d.cam.pos);cam.lookAt(...d.cam.look);cam.updateMatrixWorld();
+  const sp=new THREE.Box3().setFromObject(player(C.lime,C.wood,.22)).getBoundingSphere(new THREE.Sphere()),out={},skin=piece==='body';
+  const make=c=>skin?bare(c):G(...PIECES[piece](c)),isMain=(m,c)=>m.material.color.equals(new THREE.Color(c));
+  const run=async(...o)=>{const s=new THREE.Scene(),g=G(...o);g.rotation.y=.22;s.add(g);const px=await gather(d,s,cam,sp,w,h,N);s.traverse(m=>{m.geometry?.dispose();m.material?.dispose?.()});return px};
+  const each=(g,f)=>{const l=[];g.traverse(m=>m.isMesh&&l.push(m));l.forEach(f);return g},ghost=(m,depth)=>{m.material=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:depth,side:m.material.side});if(depth)m.renderOrder=-1};
+  const body=()=>skin?G():each(bare(C.cream),m=>ghost(m,true));
+  const lit=skin?null:await run(bare(C.cream)),shaded=skin?null:await run(bare(C.cream),each(make(DYE.cream),m=>ghost(m,false)));
+  const main=await run(body(),each(make(GREY),m=>isMain(m,GREY)||ghost(m,false)));
+  out[piece]=picture(w,h,(s,t,D)=>{const A=Math.min(1,main[s+3]);let q=0;if(lit&&lit[s+3]>.02){const a=tm(lit[s]/lit[s+3])+tm(lit[s+1]/lit[s+3]),b=tm(shaded[s]/lit[s+3])+tm(shaded[s+1]/lit[s+3]);q=Math.max(0,1-b/a)*Math.min(1,lit[s+3]);if(q<.012)q=0}
+    const T=A+q*(1-A);if(T>.002){const dk=[24,20,12];for(let k=0;k<3;k++)D[t+k]=((A>.002?tm(main[s+k]/A)*A:0)+dk[k]*q*(1-A))/T;D[t+3]=T*255}});
+  for(const [name,c] of skin||piece==='paddle'?[['trim',GREY]]:[['cream',GREY],['dark',DYE.cream]]){let n=0;const g=each(make(c),m=>isMain(m,c)?ghost(m,true):n++);if(!n)continue;
+    const px=await run(body(),g);out[piece+'-'+name]=picture(w,h,(s,t,D)=>{const A=Math.min(1,px[s+3]);if(A>.002){for(let k=0;k<3;k++)D[t+k]=tm(px[s+k]/A);D[t+3]=A*255}})}
+  return out}
+window.tint=tint;window.wear=wear;window.render=render;window.ready=true;

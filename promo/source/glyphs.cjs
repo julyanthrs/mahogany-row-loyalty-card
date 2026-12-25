@@ -1,0 +1,8 @@
+// Traces the brand font into outlines, so headlines can be real clay letters.
+const {chromium}=require('../../art/node_modules/playwright-core'),potrace=require('../../art/node_modules/potrace'),fs=require('fs'),serve=require('./serve.cjs');
+(async()=>{const srv=await serve(()=>{});const b=await chromium.launch({channel:'msedge'});const p=await b.newPage();await p.goto(`http://127.0.0.1:${srv.address().port}/`);
+const S=500,chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,!?’'&-+×=:";
+const r=await p.evaluate(async([S,chars])=>{await document.fonts.load('800 100px J');const o={};for(const c of chars){const cv=document.createElement('canvas');cv.width=S*1.4;cv.height=S*1.5;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,9999,9999);x.fillStyle='#000';x.font=`800 ${S}px J`;const w=x.measureText(c).width;x.fillText(c,S*.1,S*1.1);o[c]={w:w/S,png:cv.toDataURL()}}
+ const kern={};const x=document.createElement('canvas').getContext('2d');x.font=`800 ${S}px J`;for(const a of chars)for(const c of chars){const k=(x.measureText(a+c).width-x.measureText(a).width-x.measureText(c).width)/S;if(Math.abs(k)>.004)kern[a+c]=+k.toFixed(4)}return{o,kern}},[S,chars]);
+const out={kern:r.kern,g:{}};await Promise.all(Object.entries(r.o).map(([c,{w,png}])=>new Promise((ok,no)=>potrace.trace(Buffer.from(png.split(',')[1],'base64'),{turdSize:20,optTolerance:.3,threshold:128},(e,svg)=>{if(e)return no(e);out.g[c]={w,svg};ok()}))));
+fs.writeFileSync(__dirname+'/letters.json',JSON.stringify(out));console.log(Object.keys(out.g).length,'glyphs',Object.keys(r.kern).length,'kern');await b.close();srv.close()})()

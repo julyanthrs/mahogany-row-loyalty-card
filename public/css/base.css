@@ -77,11 +77,22 @@ dialog[open] { animation: plop .5s var(--boing); }
 dialog::backdrop { background: #14261bb8; }
 dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 26px; }
 dialog h2 { font-size: 24px; }
+
+/* the pop-up calendar */
+.datebtn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 54px; padding: 6px 12px 6px 18px; border-radius: 21px 19px 22px 19px; background: #e8d4c1; box-shadow: var(--well); font-weight: 600; font-size: 16px; text-align: left; white-space: nowrap; } .datebtn img { width: 34px; margin: -4px 0; transition: transform .45s var(--boing); } .datebtn:active img { transform: scale(.86) rotate(-8deg); } @media (hover: hover) { .datebtn:hover img { transform: rotate(-8deg) scale(1.1); } }
+dialog.cal { width: min(392px, calc(100vw - 24px)); overflow: hidden; } dialog.cal form { padding: 20px; gap: 12px; } dialog.cal[open] { animation: popcal .55s var(--boing); } dialog.cal[open]::backdrop { animation: dim .3s; }
+@keyframes popcal { from { transform: translateY(-34px) scale(.72, .6) rotate(-2deg); opacity: 0; } } @keyframes dim { from { opacity: 0; } }
+dialog.cal.bye { animation: calbye .2s ease-in forwards; } dialog.cal.bye::backdrop { animation: dim .2s reverse forwards; } @keyframes calbye { to { transform: translateY(-14px) scale(.86, .8); opacity: 0; } }
+.cal .month h2 { font-size: 21px; } .cal .names, .cal .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; } .cal .names { font-size: 14px; font-weight: 600; color: var(--soft); } .cal .grid { gap: 4px 0; }
+.cal .grid.later { animation: slidein .4s cubic-bezier(.25, 1.25, .5, 1); --from: 46px; } .cal .grid.earlier { animation: slidein .4s cubic-bezier(.25, 1.25, .5, 1); --from: -46px; } @keyframes slidein { from { transform: translateX(var(--from)); opacity: 0; } }
+.cal .grid button { position: relative; width: min(46px, 100%); height: 46px; border-radius: 17px 15px 18px 15px; font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; transition: transform .3s var(--boing), background .15s; } .cal .grid button:active { transform: scale(.88); } .cal .grid .out { color: #7b5846; font-weight: 500; } .cal .grid button:disabled { opacity: .35; }
+@media (hover: hover) { .cal .grid button:hover:not(:disabled, [aria-pressed=true]) { background: #ead5c1; box-shadow: var(--well); } }
+.cal .grid .now { background: var(--lime); box-shadow: var(--clay-lime); } .cal .grid [aria-pressed=true] { background: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); } .cal .grid [aria-pressed=true]::after { content: ''; position: absolute; width: 20px; height: 20px; right: -4px; bottom: -5px; background: url(/art/ball-s.webp) center/contain no-repeat; animation: plop .5s .1s var(--boing) backwards; }
 dialog.sheet { margin: auto auto 0; width: min(480px, 100vw); max-width: 100vw; border-radius: 38px 34px 0 0 / 34px 38px 0 0; }
 dialog.sheet[open] { animation: rise .55s cubic-bezier(.25, 1.25, .5, 1); }
 dialog.sheet form { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
 @keyframes rise { from { transform: translateY(100%); } }
-@media (max-width: 374px) { dialog form { padding-inline: 20px; } }
+@media (max-width: 374px) { dialog form { padding-inline: 20px; } dialog.cal form { padding: 16px 8px; } .cal .month, .cal .actions { padding-inline: 8px; } }
 @media (min-width: 640px) { dialog.sheet { margin: auto; border-radius: 34px; } }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .actions .btn { flex: 1 0 auto; }
@@ -125,7 +136,7 @@ dialog.sheet form { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* a clay player: see-through pictures stacked in one frame */
-.clayme { position: relative; display: block; aspect-ratio: 260/284; } .clayme img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.clayme { position: relative; display: block; aspect-ratio: 260/284; } .clayme img, .clayme svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .seg { display: flex; gap: 4px; padding: 6px; border-radius: 26px 23px 27px 23px; background: #dfc6b1; box-shadow: var(--well); overflow-x: auto; scrollbar-width: none; }
 .seg button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; border-radius: 20px 18px 21px 18px; font-weight: 700; font-size: 15px; color: var(--soft); } .seg button[aria-pressed=true] { background: var(--forest); color: var(--pale); box-shadow: var(--clay-dark); }
 
@@ -137,3 +148,22 @@ dialog.sheet form { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
 .day small { font-size: 14px; font-weight: 600; color: var(--soft); letter-spacing: -.02em; } .day b { font-size: 20px; } .day img { position: absolute; bottom: -7px; width: 20px; }
 .day[aria-pressed=true] { background: var(--grain), var(--forest); background-blend-mode: soft-light; color: var(--pale); box-shadow: var(--clay-dark); } .day[aria-pressed=true] small { color: inherit; } .day:disabled { opacity: .4; }
 .parts button { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 4px; line-height: 1.25; } .parts small { display: block; font-size: 14px; font-weight: 600; opacity: .9; }
+
+/* lists, posts and drop-downs that both sides use */
+.news { display: flex; gap: 14px; align-items: flex-start; } .news > div { flex: 1; min-width: 0; display: grid; gap: 6px; justify-items: start; } .news p { overflow-wrap: anywhere; font-size: 17px; line-height: 1.45; }
+.news .me { width: 52px; height: 52px; } .news .me .clayme { width: 84px; margin: -5px 0 0 -8px; }
+.news.offer { background-color: var(--wood); color: var(--pale); box-shadow: var(--clay-dark); align-items: center; --focus: var(--lime); } .news.offer > img { width: 86px; margin-left: -6px; }
+.by { font-size: 15px; font-weight: 600; opacity: .92; }
+.rows li { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 2px solid var(--line); } .rows li:first-child { border: 0; } .rows li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .rows small, .rows b { display: block; } .rows small { color: var(--soft); font-size: 14px; } .rows li:last-child { padding-bottom: 0; }
+.fold { padding-block: 0; } .fold summary { display: flex; align-items: center; gap: 12px; min-height: 68px; cursor: pointer; list-style: none; border-radius: 20px; } .fold summary::-webkit-details-marker { display: none; } .fold h2 { flex: 1; } .fold summary svg { width: 24px; transition: transform .4s var(--boing); } .fold[open] summary svg { transform: rotate(180deg); }
+.fold { interpolate-size: allow-keywords; } .fold::details-content { height: 0; overflow: clip; transition: height .35s ease, content-visibility .35s allow-discrete; } .fold[open]::details-content { height: auto; } .fold .inside { padding-bottom: 16px; }
+.log li { display: flex; align-items: center; gap: 12px; padding: 9px 0; font-weight: 600; } .log span { margin-right: auto; } .log img { width: 30px; margin-left: -10px; }
+/* tab bar: the ball rolls along the groove to the open tab */
+nav.tabs { position: fixed; inset: auto 0 0; z-index: 10; padding: 0 14px calc(14px + env(safe-area-inset-bottom)); pointer-events: none; }
+nav.tabs > div { position: relative; width: min(452px, 100%); margin: auto; display: grid; grid-template-columns: repeat(var(--tabs, 4), minmax(0, 1fr)); padding: 26px 8px 8px; pointer-events: auto; border-radius: 34px 31px 35px 31px; box-shadow: 0 -6px 26px -6px #5c341e66, var(--clay); }
+nav.tabs > div::before { content: ''; position: absolute; left: 20px; right: 20px; top: 11px; height: 11px; border-radius: 6px; background: #d9bfa9; box-shadow: var(--well); }
+nav.tabs .roller { position: absolute; top: -6px; left: calc(8px + (100% - 16px) * (var(--i) + .5) / var(--tabs, 4)); width: 36px; height: 36px; margin-left: -18px; filter: drop-shadow(0 5px 3px #5c341e80); transition: left .7s cubic-bezier(.45, 0, .2, 1.18); }
+nav.tabs .roller i { display: block; height: 100%; background: url(/art/ball-s.webp) center/contain no-repeat; transform: rotate(calc(var(--i) * 290deg)); transition: transform .7s cubic-bezier(.45, 0, .2, 1.18); }
+nav.tabs button { min-height: 54px; border-radius: 20px; font-weight: 700; font-size: 14px; color: var(--soft); display: grid; justify-items: center; align-content: center; gap: 2px; }
+nav.tabs svg { width: 25px; height: 25px; transition: transform .4s var(--boing); }
+nav.tabs button[aria-current=page] { color: var(--forest); } nav.tabs button[aria-current=page] svg { transform: scale(1.18); }

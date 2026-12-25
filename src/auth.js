@@ -20,15 +20,22 @@ export async function checkSecret(secret, stored) {
 }
 
 const DAY = 864e5;
-export function startSession(db, role, memberId, now) {
+export function startSession(db, role, memberId, now, { staff = null, device = null, agent = null } = {}) {
   const t = token();
   const ttl = role === 'member' ? 400 * DAY : role === 'owner' ? 7 * DAY : 30 * DAY;
   db.run('DELETE FROM sessions WHERE expires_at < ?', now);
-  db.run('INSERT INTO sessions (token_hash, role, member_id, expires_at) VALUES (?,?,?,?)', sha(t), role, memberId, now + ttl);
+  db.run('INSERT INTO sessions (token_hash, role, member_id, expires_at, staff_id, device, agent, created_at, seen_at) VALUES (?,?,?,?,?,?,?,?,?)', sha(t), role, memberId, now + ttl, staff, device, agent, now, now);
   return { token: t, ttl };
 }
 export function readSession(db, t, now) {
   return t ? db.get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', sha(t), now) : undefined;
+}
+
+// "Windows, Edge" or "iPad, Safari": enough to tell the devices in a list apart.
+export function agentName(ua = '') {
+  const on = [[/iPad/, 'iPad'], [/iPhone/, 'iPhone'], [/Android.*Mobile/, 'Android phone'], [/Android/, 'Android tablet'], [/Windows/, 'Windows computer'], [/CrOS/, 'Chromebook'], [/Macintosh/, 'Mac'], [/Linux/, 'Linux computer']].find(([r]) => r.test(ua));
+  const by = [[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/SamsungBrowser/, 'Samsung Internet'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(([r]) => r.test(ua));
+  return [on?.[1] || 'Unknown device', by?.[1]].filter(Boolean).join(', ');
 }
 
 // Counts attempts per key in memory. Enough for one small server.

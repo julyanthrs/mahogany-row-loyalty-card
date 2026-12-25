@@ -1,6 +1,6 @@
 // Runs the app with made-up customers and five weeks of bookings, in its own throwaway database.
 // These log-ins exist only in this demo:
-export const DEMO = { owner: 'demo-owner-pass', pin: '246810', customer: 'demo-player', mika: '0917 000 0001', paolo: '0917 000 0002' };
+export const DEMO = { owner: 'demo-owner-pass', pin: '246810', customer: 'demo-player', bea: '731904', carlo: '605182', mika: '0917 000 0001', paolo: '0917 000 0002' };
 
 import { DYES, CLOTHES, HATS, format, firstLook } from '../public/js/looks.js';
 import os from 'node:os';
@@ -16,6 +16,8 @@ const file = path.join(os.homedir(), '.mahogany-loyalty-card', 'demo', 'demo.db'
 rmSync(file, { force: true });
 const db = openDb(file);
 db.setKey('auth', { owner: await hashSecret(DEMO.owner), staff: await hashSecret(DEMO.pin) });
+
+for (const [name, pin] of [['Bea', DEMO.bea], ['Carlo', DEMO.carlo]]) db.run('INSERT INTO staff (name, pin, created_at) VALUES (?,?,?)', name, await hashSecret(pin), Date.now());
 
 let seed = 7;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };

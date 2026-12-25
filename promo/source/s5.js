@@ -1,0 +1,24 @@
+// Scenes 7 and 8: the staff tablet, then everybody.
+import {THREE,C,at,G,M,ball,logo,svgs,RoundedBoxGeometry} from '/parts.js';
+import * as E from '/engine.js';import {CROWD} from '/s4.js';import {device,load} from '/device.js';
+const {stage,actor,settle,idle,join,hop,swing,keys,seg,ss,out,inn,io,back,spring,ring,cl,mix,rnd,turn,bubble,words}=E;
+export default async()=>{
+ await load('s-counter','s-book','s-players');
+ const A=stage({center:[0,2.4,0],radius:6.2,bg:'#bcd0a8',ground:0,shade:.36}),tb=device({w:3.5,h:4.667,pw:768,ph:1024,res:1.8,rad:.22,show:[[0,'s-counter'],[36,'s-book','push'],[37.5,'s-players','push']],taps:[[35.25,350,588,380,92]]});A.s.add(tb.g);
+ const S=['cream.polo.dark.visor.lime.none.lime','wood.tee.lime.cap.lime.round.lime'].map((l,i)=>actor(l,{seed:i+71}));S.forEach(a=>A.s.add(a.root));const tag=['Check-ins','Bookings','Reports'].map((s,i)=>{const g=bubble(s,{w:1.75,h:.62,size:80,bg:[C.lime,C.cream,'#e9c25c'][i],tail:[1,-1,1][i]});A.s.add(g);return g}),TT=[34.75,36.1,37.6];const bl=settle(ball(.2));A.s.add(bl);
+ const a1=words('Your whole court,|*one* *screen.*',{t0:34.25,t1:39.55,size:140,y:270,accent:'#c9511f'});
+ A.place=t=>{const p=ss(seg(t,34,39.8));A.view([0,3.05,0],Math.PI/2+mix(.16,-.14,p),.1,mix(14.9,14.2,p),30);const u=spring(t-34,1.7,5.5);let kn=0;for(const c of[35.25,36,37.5])kn+=t>c?ring(t-c,2.6,6):0;tb.g.position.set(0,mix(-3,2.72,u)+.03*Math.sin(t*1.7),0);tb.g.rotation.set(-.03*kn,.03*Math.sin(t*1.1),(1-u)*-.2+.012*kn);tb.draw(t);
+  S.forEach((a,i)=>{let q=idle(t,i+71),y=0;for(const c of[34.8,36.1,37.6,38.5,39]){const j=hop(seg(t,c+i*.08,c+.4+i*.08),.34);y+=j.y;q.sq+=j.sq}const pt=ss(seg(t,34.7+i*1.35,34.95+i*1.35))*(1-ss(seg(t,35.6+i*1.35,35.9+i*1.35)));if(i)q.l=[-.4*pt,0,q.l[2]-1.6*pt];else q.r=[-.9*pt,.3*pt,-.2*pt];a.pose({...q,x:[-1.42,1.3][i],y,z:1.35,ry:mix([.3,-.3][i],[.9,-.9][i],pt)})});
+  tag.forEach((g,i)=>{const s=spring(t-TT[i],2.2,7)*(1-inn(seg(t,39.45+i*.05,39.65+i*.05)));g.visible=s>.01;g.scale.setScalar(Math.max(.001,s*.72));g.position.set([-1.2,1.08,-1.18][i],[2.35,3.05,3.85][i]+.05*Math.sin(t*2.2+i*2),1.0);g.quaternion.copy(A.cam.quaternion);g.rotateZ([.07,-.06,.05][i])});
+  const T=35.25,s1=tb.spot(540,634,.42);bl.visible=t>T-.5&&t<T+.5;let k,q;if(t<T){k=seg(t,T-.5,T);q=mix([s1[0]+3,s1[1]+2.4,s1[2]+3],s1,inn(k)*.4+k*.6);q[1]+=k*(1-k)}else{k=(t-T)/.5;q=[s1[0]-2.6*k,s1[1]+2*k-3*k*k,s1[2]+3*k]}bl.position.set(...q);bl.rotation.set(t*6,t*4,0);A.glow=.5};
+ A.over=t=>a1(t);
+ // ---- finale
+ const D=stage({center:[0,1.6,-.6],radius:7,bg:'#1c3a29',ground:0,shade:.55,key:3.1,amb:1}),lg=logo(svgs.logo);settle(lg);D.s.add(lg);const row=[[4,1.6,.92,0],[4,.3,.92,.5],[4,-1.0,.92,0],[4,-2.3,.92,.5]],P=CROWD.map((l,i)=>{const r=i>>2,c=i%4,a=actor(l,{seed:i+91});D.s.add(a.root);return{a,x:(c-1.5+(r%2?.42:-.08))*.98,z:row[r][1],r,c}});
+ const rain=[...Array(60)].map((_,i)=>{const m=settle(i%4?M(new RoundedBoxGeometry(.17,.1,.05,3,.02),[C.lime,'#e9c25c',C.cream,'#8db4c4','#e2a59b'][i%5]):ball(.12));D.s.add(m);return m});
+ const c1=words('Full courts.|*Happy* *regulars.*',{t0:40.2,t1:43.0,size:150,y:330,color:C.cream,accent:C.lime,shadow:.6}),c2=words('Want this for|*your* *court?*',{t0:44.35,size:150,y:838,color:C.cream,accent:C.lime,shadow:.6});
+ D.place=t=>{const k=ss(seg(t,43.2,44.4));D.view([0,mix(2.4,3.62,k),0],Math.PI/2+.1*Math.sin((t-40)*.5),mix(.3,.2,k),mix(13.7,17,k)-.12*(t-40)*(1-k)-.05*Math.max(0,t-44.4),30);
+  P.forEach(({a,x,z,r,c},i)=>{const b0=40+((r+c)%2)*.25,n=Math.floor((t-b0)/.5),u=((t-b0)/.5-n);const amp=(t<43.4?.55:.3)*(t<40?0:1)*(t>47.0?1-ss(seg(t,47,47.5)):1);let p=idle(t,i+91);const j=hop(cl(u/.88),amp);p.sq+=j.sq*(.4+amp);const side=n%2?1:-1,sw=Math.sin(cl(u)*Math.PI)*side;p.lean=[0,.1*sw];p.head=[p.head[0]-.08,p.head[1],p.head[2]-.12*sw];const up=t<43.4||t>44.4?1:.5;p.l=[0,0,-1.2*up-.25*Math.sin(t*12.566+i)];p.r=[-.35*up,0,-.25*up+.2*Math.sin(t*12.566+i*.7)];a.pose({...p,x,z,y:j.y,ry:x*-.09+.18*sw,s:1})});
+  const L=43.75,u=t-L,q=u>0?-.3*Math.exp(-6*u)*Math.cos(u*18):0,f=u<0?u*u*40:0;lg.visible=u>-.6;lg.scale.set(.43/Math.sqrt(1+q),.43*(1+q),.43);lg.position.set(0,6.08+f+.04*Math.sin(t*1.8),.2);lg.rotation.set(-.06,D.v=.06*Math.sin(t*1.1),u>0?.05*ring(u,1.8,3.5):-.08);
+  rain.forEach((m,i)=>{const p=3.6+rnd(i)*2,k=((t-40)/p+rnd(i+60))%1,al=t>40;m.visible=al;m.position.set((rnd(i+20)-.5)*5.4+.2*Math.sin(t*1.5+i),8.4-k*9.2,(rnd(i+33)-.5)*4-.6);m.rotation.set(t*2.4+i,t*1.7+i*2,i);const s=Math.max(.001,(m.position.y<.3?m.position.y/.3:1)*(Math.abs(m.position.x)<1.75?1-ss(seg(t,43.3,44.1)):1));m.scale.setScalar(s)});D.glow=.2;D.sat=1.1};
+ D.over=t=>{c1(t);c2(t);const k=ss(seg(t,45.2,45.7));if(k>0){const x=E.ctx;x.save();x.globalAlpha=k;x.fillStyle='#f3e4d5';x.font='600 44px J';x.textAlign='center';x.fillText('Stamp cards. Bookings. Full games.',540,1078+(1-k)*20);x.restore()}};
+ return[{from:34,st:A,note:1},{from:40,st:D}]}

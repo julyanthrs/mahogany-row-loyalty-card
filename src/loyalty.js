@@ -85,7 +85,7 @@ export function blocks(s) {
 
 export function occupancy(db, from, days) {
   const s = db.settings();
-  const rows = db.all("SELECT date, hour FROM bookings WHERE status = 'active' AND date >= ? AND date <= ?", from, addDays(from, days - 1));
+  const rows = db.all("SELECT date, hour FROM bookings WHERE status = 'active' AND block IS NULL AND date >= ? AND date <= ?", from, addDays(from, days - 1));
   const count = new Map();
   for (const r of rows) {
     const k = `${r.date}|${Math.floor((r.hour - s.open_hour) / BLOCK)}`;
@@ -113,6 +113,18 @@ export function quietHours(db, today) {
     if (j > i) i = j;
   }
   return best && { days: [1, 2, 3, 4, 5], start_hour: best.start_hour, end_hour: best.end_hour, full: best.full };
+}
+
+// Who comes most, and which regulars stopped coming.
+export function people(db, now) {
+  const { timezone } = db.settings();
+  const today = local(now, timezone).date;
+  return {
+    top: db.all(`SELECT m.id, m.name, m.look, COUNT(*) visits FROM visits v JOIN members m ON m.id = v.member_id
+      WHERE v.local_date > ? GROUP BY m.id ORDER BY visits DESC, MAX(v.at) DESC LIMIT 5`, addDays(today, -30)),
+    away: db.all(`SELECT m.id, m.name, m.look, m.phone, COUNT(*) visits, MAX(v.at) last FROM visits v JOIN members m ON m.id = v.member_id
+      GROUP BY m.id HAVING visits >= 3 AND MAX(v.local_date) <= ? ORDER BY visits DESC, last DESC LIMIT 10`, addDays(today, -14)),
+  };
 }
 
 export function stats(db, now) {

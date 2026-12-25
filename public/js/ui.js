@@ -49,7 +49,7 @@ export const hour = (h) => `${h % 12 || 12} ${h % 24 < 12 ? 'AM' : 'PM'}`;
 const utc = (d) => new Date(`${d}T00:00:00Z`);
 export const day = (d, o = { weekday: 'short', month: 'short', day: 'numeric' }) => utc(d).toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
 export const PARTS = [['Morning', 0, 12], ['Afternoon', 12, 17], ['Evening', 17, 24]];
-export const arrow = (data, label, back, off = false) => `<button class="arrow" ${data} aria-label="${label}" ${off ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${back ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg></button>`;
+export const arrow = (data, label, back, off = false) => `<button type="button" class="arrow" ${data} aria-label="${label}" ${off ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${back ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg></button>`;
 export const addDays = (d, n) => { const x = utc(d); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 export function ago(ms) {
   const m = Math.round((Date.now() - ms) / 60e3);
@@ -65,6 +65,12 @@ export function dayList(days) {
   return run && days.length > 2 ? `${NAMES[days[0] - 1]}–${NAMES[days.at(-1) - 1]}` : days.map((d) => NAMES[d - 1]).join(', ');
 }
 export const times = (n) => (n === 2 ? 'Double' : n === 3 ? 'Triple' : `${n}×`);
+
+const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>';
+// A drop-down that stays as they left it when the page redraws itself.
+const folds = new Map();
+document.addEventListener('toggle', (e) => { if (e.target.matches?.('.fold')) folds.set(e.target.dataset.fold, e.target.open); }, true);
+export const fold = (id, title, note, body, cls = 'slab') => `<details class="fold ${cls}" data-fold="${id}" ${folds.get(id) ? 'open' : ''}><summary><h2>${title}</h2><span class="muted">${note}</span>${CHEVRON}</summary><div class="inside">${body}</div></details>`;
 
 export const brand = (name) => `<span class="brand">${name === 'Mahogany Row' ? '<img src="/art/logo.webp" alt="Mahogany Row" width="1100" height="602">' : `<span class="script">${esc(name)}</span>`}</span>`;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -126,6 +132,67 @@ export function pellets(from) {
     const y = Math.sin(a) * r - 120;
     p.animate([{ transform: 'scale(.2)' }, { transform: `translate(${x}px,${y}px) scale(1.1)`, easing: 'cubic-bezier(.5,0,.9,.6)', offset: .4 }, { transform: `translate(${x * 1.25}px,${innerHeight}px) rotate(300deg)` }], { duration: 1500 + Math.random() * 700, easing: 'cubic-bezier(.1,.8,.4,1)' }).finished.then(() => p.remove(), () => p.remove());
   }
+}
+
+// A month that pops up. Tapping a day closes it and passes the day on.
+export function calendar(value, today, done, { title = 'Go to a date', min = '', max = '9999' } = {}) {
+  let month = value.slice(0, 8) + '01';
+  const d = dialog(`<div class="month">${arrow('data-turn="-1"', 'Previous month', true)}<h2 aria-live="polite"></h2>${arrow('data-turn="1"', 'Next month', false)}</div>
+    <div class="names" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<span>${n}</span>`).join('')}</div><div class="grid" role="group"></div>
+    <div class="actions"><button type="button" class="btn small" data-bye>Close</button><button type="button" class="btn go small" data-date="${today}" ${today < min || today > max ? 'disabled' : ''}>Today</button></div>`, null, 'cal');
+  d.setAttribute('aria-label', title);
+  const bye = () => { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return d.close(); d.classList.add('bye'); setTimeout(() => d.close(), 190); };
+  const draw = (way = '') => {
+    const lead = (utc(month).getUTCDay() + 6) % 7;
+    const last = addDays(turn(month, 1), -1);
+    const cells = Math.ceil((lead + Number(last.slice(8))) / 7) * 7;
+    $('h2', d).textContent = day(month, { month: 'long', year: 'numeric' });
+    const grid = $('.grid', d);
+    grid.className = 'grid';
+    grid.innerHTML = Array.from({ length: cells }, (_, i) => addDays(month, i - lead)).map((x) => `<button type="button" data-date="${x}" class="${x.slice(0, 7) === month.slice(0, 7) ? '' : 'out'} ${x === today ? 'now' : ''}" aria-pressed="${x === value}" aria-label="${day(x, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${x === today ? ', today' : ''}" ${x < min || x > max ? 'disabled' : ''}>${Number(x.slice(8))}</button>`).join('');
+    if (way) { void grid.offsetWidth; grid.classList.add(way); }
+  };
+  const turn = (m, n) => { const x = utc(m); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
+  const flip = (n) => { month = turn(month, n); draw(n > 0 ? 'later' : 'earlier'); };
+  d.addEventListener('cancel', (e) => { e.preventDefault(); bye(); });
+  d.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.turn) flip(Number(b.dataset.turn));
+    else if (b.dataset.date) { bye(); done(b.dataset.date); } else if ('bye' in b.dataset) bye();
+  });
+  d.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!step || !e.target.closest('.grid')) return;
+    e.preventDefault();
+    const to = addDays(e.target.dataset.date, step);
+    if (to < min || to > max) return;
+    if (to.slice(0, 7) !== month.slice(0, 7)) flip(to > month ? 1 : -1);
+    $(`.grid [data-date="${to}"]`, d).focus();
+  });
+  let x0; // swipe sideways to change month
+  $('.grid', d).addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  $('.grid', d).addEventListener('touchend', (e) => { const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 60) flip(dx < 0 ? 1 : -1); }, { passive: true });
+  draw();
+  $(`.grid [data-date="${value}"]`, d)?.focus();
+  return d;
+}
+export const dateButton = (value, label, attrs = '') => `<button type="button" class="datebtn" ${attrs} aria-label="${label}, ${day(value, { month: 'long', day: 'numeric', year: 'numeric' })}"><span>${day(value, { month: 'short', day: 'numeric', year: 'numeric' })}</span><img src="/art/calendar.webp" alt=""></button>`;
+
+// A date inside a form: a hidden box plus the button that opens the pop-up calendar.
+export const dateField = (name, label, value) => `<div class="field"><span>${label}</span><input type="hidden" name="${name}" value="${value}">${dateButton(value, label, `data-datefor="${name}" data-label="${label}"`)}</div>`;
+export function wireDates(form, today, min = today) {
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-datefor]');
+    if (!b) return;
+    const box = form.elements[b.dataset.datefor];
+    calendar(box.value, today, (to) => {
+      box.value = to;
+      b.outerHTML = dateButton(to, b.dataset.label, `data-datefor="${box.name}" data-label="${b.dataset.label}"`);
+      $(`[data-datefor=${box.name}]`, form).focus();
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    }, { title: b.dataset.label, min });
+  });
 }
 
 export function dialog(html, onSubmit, cls = '') {

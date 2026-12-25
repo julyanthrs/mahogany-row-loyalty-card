@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS members (
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, role TEXT NOT NULL,
   member_id INTEGER REFERENCES members(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS staff (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, pin TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL,
+  member_id INTEGER REFERENCES members(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
 CREATE TABLE IF NOT EXISTS resets (
   token_hash TEXT PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS visits (
@@ -57,11 +63,18 @@ export const DEFAULTS = {
   timezone: 'Asia/Manila',
   open_hour: 6,
   close_hour: 21,
-  courts: 3,
+  courts: 4,
   players: 4,
   cooldown_hours: 4,
   regular_after: 1,
   max_upcoming: 8,
+  booking_on: true,
+  book_ahead: 28,
+  cancel_hours: 0,
+  notice: '',
+  shared_pin: true,
+  staff_can: { cancel: true, close: true, edit: true, reset: true },
+  lock_minutes: 0,
   public_url: '',
   messenger_url: '',
 };
@@ -71,6 +84,15 @@ export function openDb(file) {
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;');
   raw.exec(SCHEMA);
+  // Columns added after the first version. `block` is shared by every hour closed together.
+  const later = {
+    bookings: { block: 'INTEGER', arrived_at: 'INTEGER' },
+    sessions: { staff_id: 'INTEGER REFERENCES staff(id) ON DELETE CASCADE', device: 'TEXT', agent: 'TEXT', created_at: 'INTEGER', seen_at: 'INTEGER' },
+  };
+  for (const [table, columns] of Object.entries(later)) {
+    const has = new Set(raw.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const [c, type] of Object.entries(columns)) if (!has.has(c)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`);
+  }
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, raw.prepare(sql));

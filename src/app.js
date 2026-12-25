@@ -1,16 +1,19 @@
 import express from 'express';
 import QRCode from 'qrcode';
 import path from 'node:path';
+import os from 'node:os';
+import { rm } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Oops } from './errors.js';
-import { token, sha, cardCode, hashSecret, checkSecret, startSession, readSession, limiter } from './auth.js';
+import { token, sha, cardCode, hashSecret, checkSecret, startSession, readSession, limiter, agentName } from './auth.js';
 import { local, addDays, isDate, monday, hourLabel, dayLabel } from './time.js';
-import { addVisit, undoVisit, redeem, cardOf, activePromo, occupancy, quietHours, stats } from './loyalty.js';
+import { addVisit, undoVisit, redeem, cardOf, activePromo, occupancy, quietHours, stats, people } from './loyalty.js';
+import { DEFAULTS } from './db.js';
 import { createNotifier } from './notify.js';
 import { isLook, firstLook } from '../public/js/looks.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BOOK_AHEAD = 28;
+const STAFF_AHEAD = 365; // staff can book further ahead than customers
 
 // ---- Input checks ----------------------------------------------------------
 const text = (v, name, max, min = 1) => {
@@ -98,15 +101,29 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (!req.member) throw new Oops(401, 'Log in first.');
     next();
   };
-  const staffRole = (req) => {
+  // The staff log-in on this device, with the person's name when they have their own PIN.
+  const staffSession = (req) => {
     const s = readSession(db, cookies(req).staff, clock());
-    return s && (s.role === 'owner' || s.role === 'staff') ? s.role : null;
+    if (!s || (s.role !== 'owner' && s.role !== 'staff')) return null;
+    if (!s.agent || clock() - (s.seen_at || 0) > 60e3) db.run('UPDATE sessions SET seen_at = ?, agent = ? WHERE token_hash = ?', clock(), agentName(req.get('user-agent')), s.token_hash);
+    const person = s.staff_id && db.get('SELECT name FROM staff WHERE id = ?', s.staff_id);
+    return { ...s, who: s.role === 'owner' ? 'Owner' : person?.name || 'Shared PIN' };
   };
+  const staffRole = (req) => staffSession(req)?.role ?? null;
   const asStaff = (req, res, next) => {
-    req.role = staffRole(req);
-    if (!req.role) throw new Oops(401, 'Log in first.');
+    req.staff = staffSession(req);
+    if (!req.staff) throw new Oops(401, 'Log in first.');
+    req.role = req.staff.role;
     next();
   };
+  const allowed = (role) => (role === 'owner' ? { cancel: true, close: true, edit: true, reset: true } : { ...DEFAULTS.staff_can, ...db.settings().staff_can });
+  const need = (req, what) => { if (!allowed(req.role)[what]) throw new Oops(403, 'Ask the owner to do that. It’s turned off for staff.'); };
+  // Who did what at the counter. Kept for 90 days, and a customer's lines go when their card goes.
+  const log = (who, what, memberId = null) => {
+    db.run('DELETE FROM activity WHERE at < ?', clock() - 90 * 864e5);
+    db.run('INSERT INTO activity (at, who, what, member_id) VALUES (?,?,?,?)', clock(), who, what, memberId);
+  };
+  const slotName = (x) => `Court ${x.court}, ${dayLabel(x.date)}, ${hourLabel(x.hour)}`;
   const asOwner = (req, res, next) => asStaff(req, res, () => {
     if (req.role !== 'owner') throw new Oops(403, 'Only the owner can do that.');
     next();
@@ -118,6 +135,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       business_name: s.business_name, card_size: s.card_size, rewards: s.rewards,
       open_hour: s.open_hour, close_hour: s.close_hour, courts: s.courts, players: s.players,
       regular_after: s.regular_after, messenger_url: s.messenger_url,
+      booking_on: s.booking_on, notice: s.notice,
     };
   };
   const visitsOf = (id) => db.get('SELECT COUNT(*) n FROM visits WHERE member_id = ?', id).n;
@@ -259,10 +277,15 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   });
 
   // ---- The member's card ---------------------------------------------------
+  // Customers can cancel until a set number of hours before the game. After that they have to ask the counter.
+  const canCancel = (b) => {
+    const t = today();
+    return (Date.parse(b.date) - Date.parse(t.date)) / 3600e3 + b.hour - t.hour >= db.settings().cancel_hours;
+  };
   const bookingView = (b) => {
     const p = db.get("SELECT * FROM posts WHERE booking_id = ? AND kind = 'player' AND status != 'closed' ORDER BY id DESC LIMIT 1", b.id);
     return {
-      id: b.id, court: b.court, date: b.date, hour: b.hour,
+      id: b.id, court: b.court, date: b.date, hour: b.hour, can_cancel: canCancel(b),
       looking: p ? { needed: p.needed, joined: db.all('SELECT m.name FROM joins j JOIN members m ON m.id = j.member_id WHERE j.post_id = ? ORDER BY j.at', p.id).map((r) => shortName(r.name)) } : null,
     };
   };
@@ -292,14 +315,14 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   });
 
   // ---- Bookings ------------------------------------------------------------
-  const checkSlot = ({ court, date: d, hour }) => {
+  const checkSlot = ({ court, date: d, hour }, ahead = db.settings().book_ahead) => {
     const s = db.settings();
     const t = today();
     int(court, 'Court', 1, s.courts);
     int(hour, 'Hour', s.open_hour, s.close_hour - 1);
     date(d);
     if (d < t.date || (d === t.date && hour < t.hour)) throw new Oops(400, 'That time has already passed.');
-    if (d > addDays(t.date, BOOK_AHEAD)) throw new Oops(400, `Bookings open ${BOOK_AHEAD} days ahead.`);
+    if (d > addDays(t.date, ahead)) throw new Oops(400, `Bookings open ${ahead} days ahead.`);
     return { court, date: d, hour };
   };
   const slotTaken = (x) => Boolean(db.get("SELECT 1 FROM bookings WHERE court = ? AND date = ? AND hour = ? AND status = 'active'", x.court, x.date, x.hour));
@@ -309,13 +332,14 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const d = date(req.query.date);
     const s = db.settings();
     res.json({
-      date: d, courts: s.courts, open_hour: s.open_hour, close_hour: s.close_hour, now: today(), last_date: addDays(today().date, BOOK_AHEAD),
+      date: d, courts: s.courts, open_hour: s.open_hour, close_hour: s.close_hour, now: today(), last_date: addDays(today().date, s.book_ahead),
       taken: db.all("SELECT court, hour, member_id FROM bookings WHERE date = ? AND status = 'active'", d).map((b) => ({ court: b.court, hour: b.hour, mine: b.member_id === req.member.id })),
     });
   });
 
   app.post('/api/bookings', asMember, (req, res) => {
     const s = db.settings();
+    if (!s.booking_on) throw new Oops(403, 'Online booking is paused. Ask the counter for a court.');
     const first = checkSlot(req.body);
     const wanted = [first];
     if (req.body.weekly === true) for (let w = 1; w < 4; w++) wanted.push({ ...first, date: addDays(first.date, 7 * w) });
@@ -338,13 +362,13 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       db.run("UPDATE posts SET status = 'closed' WHERE booking_id = ?", b.id);
       return ids;
     });
-    if (told.length) note.push(told, { title: 'Game cancelled', body: `${dayLabel(b.date)}, ${hourLabel(b.hour)} is off.`, url: '/card#group' });
+    if (told.length) note.push(told, { title: 'Game cancelled', body: `${dayLabel(b.date)}, ${hourLabel(b.hour)} is off.`, url: '/card#group-mine' });
     note.live(null, { type: 'group' });
   };
   const leaveGame = (p, m) => {
     if (!db.run('DELETE FROM joins WHERE post_id = ? AND member_id = ?', p.id, m.id).changes) return;
     db.run("UPDATE posts SET status = 'open' WHERE id = ?", p.id);
-    note.push([p.member_id], { title: `${shortName(m.name)} backed out`, body: `${dayLabel(p.date)}, ${hourLabel(p.hour)} is open to the group again.`, url: '/card#group' });
+    note.push([p.member_id], { title: `${shortName(m.name)} backed out`, body: `${dayLabel(p.date)}, ${hourLabel(p.hour)} is open to the group again.`, url: '/card#group-mine' });
     note.live(null, { type: 'group' });
   };
   // Deleting an account frees its courts and its places in other people's games, and tells those players.
@@ -367,7 +391,9 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     return b;
   };
   app.post('/api/bookings/:id/cancel', asMember, (req, res) => {
-    cancelBooking(ownBooking(req));
+    const b = ownBooking(req);
+    if (!canCancel(b)) throw new Oops(409, 'It’s too close to the game to cancel here. Ask the counter.');
+    cancelBooking(b);
     res.json({ ok: true });
   });
 
@@ -378,7 +404,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     next();
   });
   const announce = (post, title, except) => {
-    note.push(regulars(except), { title, body: post.body, url: '/card#group' });
+    note.push(regulars(except), { title, body: post.body, url: post.kind === 'player' ? '/card#group' : '/card#group-chat' });
     note.live(null, { type: 'group' });
   };
   const addPost = (p) => {
@@ -387,25 +413,23 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     return db.get('SELECT * FROM posts WHERE id = ?', id);
   };
 
-  app.get('/api/group', asRegular, (req, res) => {
+  const groupPosts = (viewer) => {
     const t = today();
     const posts = db.all(`SELECT p.*, m.name, m.look, b.court, r.end_date, r.ended, r.multiplier FROM posts p LEFT JOIN members m ON m.id = p.member_id
       LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN promos r ON r.id = p.promo_id
       WHERE p.status != 'closed' AND p.created_at > ? ORDER BY p.created_at DESC, p.id DESC LIMIT 80`, clock() - 45 * 864e5)
       .filter((p) => (p.kind === 'player' ? p.date > t.date || (p.date === t.date && p.hour >= t.hour)
         : p.kind === 'promo' ? !p.ended && p.end_date >= t.date : clock() - p.created_at < 14 * 864e5));
-    res.json({
-      players: db.settings().players,
-      posts: posts.map((p) => {
-        const j = p.kind === 'player' ? db.all('SELECT j.member_id id, m.name FROM joins j JOIN members m ON m.id = j.member_id WHERE j.post_id = ? ORDER BY j.at', p.id) : [];
-        return {
-          id: p.id, kind: p.kind, by: p.name ? shortName(p.name) : null, look: p.look, body: p.body, date: p.date, hour: p.hour, court: p.court,
-          needed: p.needed, status: p.status, at: p.created_at, multiplier: p.multiplier, joined: j.map((x) => shortName(x.name)),
-          mine: p.member_id === req.member.id, in: j.some((x) => x.id === req.member.id),
-        };
-      }),
+    return posts.map((p) => {
+      const j = p.kind === 'player' ? db.all('SELECT j.member_id id, m.name FROM joins j JOIN members m ON m.id = j.member_id WHERE j.post_id = ? ORDER BY j.at', p.id) : [];
+      return {
+        id: p.id, kind: p.kind, by: p.name ? shortName(p.name) : null, look: p.look, body: p.body, date: p.date, hour: p.hour, court: p.court,
+        needed: p.needed, status: p.status, at: p.created_at, multiplier: p.multiplier, joined: j.map((x) => shortName(x.name)),
+        mine: Boolean(viewer) && p.member_id === viewer, in: j.some((x) => x.id === viewer),
+      };
     });
-  });
+  };
+  app.get('/api/group', asRegular, (req, res) => res.json({ players: db.settings().players, posts: groupPosts(req.member.id) }));
 
   // "Someone backed out": keeps the court and asks the regulars for a replacement.
   app.post('/api/bookings/:id/find-player', asRegular, (req, res) => {
@@ -446,7 +470,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       if (n + 1 >= p.needed) db.run("UPDATE posts SET status = 'filled' WHERE id = ?", p.id);
       return n + 1 >= p.needed;
     });
-    note.push([p.member_id], { title: full ? 'Game on! You’re complete' : `${shortName(req.member.name)} is in`, body: `${shortName(req.member.name)} joined ${dayLabel(p.date)}, ${hourLabel(p.hour)}.`, url: '/card#group' });
+    note.push([p.member_id], { title: full ? 'Game on! You’re complete' : `${shortName(req.member.name)} is in`, body: `${shortName(req.member.name)} joined ${dayLabel(p.date)}, ${hourLabel(p.hour)}.`, url: '/card#group-mine' });
     note.live(null, { type: 'group' });
     res.json({ full });
   });
@@ -465,9 +489,14 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   });
 
   // ---- Setup and staff log-in ----------------------------------------------
+  const pinRules = (pin) => {
+    if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) throw new Oops(400, 'A PIN needs exactly 6 digits.');
+    if (/^(\d)\1+$/.test(pin) || '01234567890'.includes(pin) || '09876543210'.includes(pin)) throw new Oops(400, 'That PIN is too easy to guess. Pick another one.');
+  };
+  const device = (req, name) => ({ device: text(name ?? '', 'Device name', 40, 0) || null, agent: agentName(req.get('user-agent')) });
   const secretRules = (password, pin) => {
     if (typeof password !== 'string' || password.length < 10 || password.length > 200) throw new Oops(400, 'The owner password needs at least 10 characters.');
-    if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) throw new Oops(400, 'The staff PIN needs exactly 6 digits.');
+    pinRules(pin);
   };
   app.post('/api/setup', async (req, res) => {
     if (db.getKey('auth')) throw new Oops(409, 'This is already set up. Log in instead.');
@@ -482,24 +511,151 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (db.getKey('auth')) throw new Oops(409, 'This is already set up. Log in instead.');
     db.setKey('auth', auth);
     db.setKey('business', { ...db.getKey('business'), business_name: name });
-    setCookie(req, res, 'staff', startSession(db, 'owner', null, clock()));
+    setCookie(req, res, 'staff', startSession(db, 'owner', null, clock(), device(req)));
     res.status(201).json({ ok: true });
   });
-  app.get('/api/staff/session', (req, res) => res.json({ role: staffRole(req), ready: Boolean(db.getKey('auth')), ...publicInfo() }));
+  app.get('/api/staff/session', (req, res) => {
+    const s = staffSession(req);
+    const { lock_minutes, shared_pin } = db.settings();
+    res.json({ role: s?.role ?? null, ready: Boolean(db.getKey('auth')), ...publicInfo(),
+      ...(s && { who: s.who, own_pin: Boolean(s.staff_id), can: allowed(s.role), lock_minutes, shared_pin }) });
+  });
+  // Whose PIN is it? Everyone's PIN is different, so the PIN alone says who is logging in.
+  const pinOwner = async (pin, except) => {
+    if (!/^\d{6}$/.test(pin)) return null;
+    const auth = db.getKey('auth') || {};
+    const list = [{ id: 0, pin: auth.staff }, ...db.all('SELECT id, pin FROM staff')].filter((p) => p.id !== except);
+    const hits = await Promise.all(list.map((p) => checkSecret(pin, p.pin)));
+    return list[hits.indexOf(true)] || null;
+  };
+  const freePin = async (pin, except) => {
+    pinRules(pin);
+    if (await pinOwner(pin, except)) throw new Oops(409, 'Pick a different PIN.');
+    return hashSecret(pin);
+  };
   app.post('/api/staff/login', async (req, res) => {
     logins.check(req.ip, clock());
     logins.hit(req.ip, clock()); // counted before the slow check, so parallel guesses can't slip through
     const secret = String(req.body.secret || '').slice(0, 200);
     const auth = db.getKey('auth') || {};
-    const role = (await checkSecret(secret, auth.owner)) ? 'owner' : (await checkSecret(secret, auth.staff)) ? 'staff' : null;
+    const person = await pinOwner(secret);
+    const role = person ? 'staff' : (await checkSecret(secret, auth.owner)) ? 'owner' : null;
     if (!role) throw new Oops(401, 'Wrong password or PIN.');
+    if (person?.id === 0 && !db.settings().shared_pin) throw new Oops(403, 'The shared PIN is turned off. Use your own PIN.');
+    const name = person?.id ? db.get('SELECT name FROM staff WHERE id = ?', person.id)?.name : null;
+    if (person?.id && !name) throw new Oops(401, 'Wrong password or PIN.');
     logins.clear(req.ip);
-    setCookie(req, res, 'staff', startSession(db, role, null, clock()));
+    setCookie(req, res, 'staff', startSession(db, role, null, clock(), { staff: person?.id || null, ...device(req, req.body.device) }));
+    log(name || (role === 'owner' ? 'Owner' : 'Shared PIN'), 'Logged in');
     res.json({ role });
   });
   app.post('/api/staff/logout', asStaff, (req, res) => {
-    db.run('DELETE FROM sessions WHERE token_hash = ?', readSession(db, cookies(req).staff, clock()).token_hash);
+    db.run('DELETE FROM sessions WHERE token_hash = ?', req.staff.token_hash);
     res.clearCookie(`${cookiePrefix}staff`, { path: '/' }).json({ ok: true });
+  });
+
+  // ---- PINs, passwords and devices -----------------------------------------
+  // The owner sees every staff log-in. Everyone else sees only their own.
+  const devicesOf = (req) => {
+    const mine = req.staff;
+    const [where, args] = mine.role === 'owner' ? ['1', []] : mine.staff_id ? ['s.staff_id = ?', [mine.staff_id]] : ['s.token_hash = ?', [mine.token_hash]];
+    return db.all(`SELECT s.rowid id, s.token_hash, s.role, s.device, s.agent, s.created_at, s.seen_at, p.name person FROM sessions s LEFT JOIN staff p ON p.id = s.staff_id
+      WHERE s.role IN ('owner', 'staff') AND s.expires_at > ? AND ${where} ORDER BY s.token_hash = ? DESC, s.seen_at DESC`, clock(), ...args, mine.token_hash)
+      .map(({ token_hash, role, person, ...d }) => ({ ...d, here: token_hash === mine.token_hash, who: role === 'owner' ? 'Owner' : person || 'Shared PIN' }));
+  };
+  app.get('/api/staff/devices', asStaff, (req, res) => res.json(devicesOf(req)));
+  app.post('/api/staff/devices/name', asStaff, (req, res) => {
+    db.run('UPDATE sessions SET device = ? WHERE token_hash = ?', text(req.body.name, 'Device name', 40), req.staff.token_hash);
+    res.json({ ok: true });
+  });
+  app.post('/api/staff/devices/:id/logout', asStaff, (req, res) => {
+    const d = devicesOf(req).find((x) => x.id === Number(req.params.id));
+    if (!d) throw new Oops(404, 'That device is already logged out.');
+    db.run('DELETE FROM sessions WHERE rowid = ?', d.id);
+    if (!d.here) log(req.staff.who, `Logged out ${d.device || d.agent || 'a device'}`);
+    res.json({ ok: true });
+  });
+  app.post('/api/staff/pin', asStaff, async (req, res) => {
+    const id = req.staff.staff_id;
+    if (!id) throw new Oops(403, 'Only the owner can change the shared PIN.');
+    const key = `pin|${id}`;
+    logins.check(key, clock());
+    logins.hit(key, clock()); // also counted when the new PIN is refused, so nobody can fish for someone else's
+    if (!(await checkSecret(String(req.body.current || '').slice(0, 200), db.get('SELECT pin FROM staff WHERE id = ?', id)?.pin))) throw new Oops(403, 'Your current PIN is wrong.');
+    const hash = await freePin(req.body.pin, id);
+    db.run('UPDATE staff SET pin = ? WHERE id = ?', hash, id);
+    db.run('DELETE FROM sessions WHERE staff_id = ? AND token_hash != ?', id, req.staff.token_hash);
+    logins.clear(key);
+    log(req.staff.who, 'Changed their PIN');
+    res.json({ ok: true });
+  });
+  app.post('/api/owner/password', asOwner, async (req, res) => {
+    logins.check('owner', clock());
+    logins.hit('owner', clock());
+    if (!(await checkSecret(String(req.body.current || '').slice(0, 200), db.getKey('auth').owner))) throw new Oops(403, 'The current password is wrong.');
+    secretRules(req.body.password, '274816');
+    const owner = await hashSecret(req.body.password);
+    db.setKey('auth', { ...db.getKey('auth'), owner });
+    db.run("DELETE FROM sessions WHERE role = 'owner' AND token_hash != ?", req.staff.token_hash);
+    logins.clear('owner');
+    log('Owner', 'Changed the owner password');
+    res.json({ ok: true });
+  });
+  app.post('/api/owner/pin', asOwner, async (req, res) => {
+    const staff = await freePin(req.body.pin, 0);
+    db.setKey('auth', { ...db.getKey('auth'), staff });
+    db.run("DELETE FROM sessions WHERE role = 'staff' AND staff_id IS NULL");
+    log('Owner', 'Changed the shared PIN');
+    res.json({ ok: true });
+  });
+  const TEAM = 20;
+  const person = (id) => {
+    const p = db.get('SELECT * FROM staff WHERE id = ?', Number(id));
+    if (!p) throw new Oops(404, 'They’re no longer on the team.');
+    return p;
+  };
+  const nameFree = (name, id = 0) => {
+    if (/^(owner|shared pin)$/i.test(name) || db.get('SELECT 1 FROM staff WHERE name = ? COLLATE NOCASE AND id != ?', name, id)) throw new Oops(409, 'Someone on the team already has that name.');
+    return name;
+  };
+  app.get('/api/owner/team', asOwner, (req, res) => res.json(db.all(`SELECT p.id, p.name, p.created_at, COUNT(s.token_hash) devices, MAX(s.seen_at) seen_at
+    FROM staff p LEFT JOIN sessions s ON s.staff_id = p.id AND s.expires_at > ? GROUP BY p.id ORDER BY p.name COLLATE NOCASE`, clock())
+    .map((p) => ({ ...p, look: firstLook(p.name) }))));
+  app.post('/api/owner/team', asOwner, async (req, res) => {
+    const name = nameFree(text(req.body.name, 'Name', 40));
+    const room = () => { if (db.get('SELECT COUNT(*) n FROM staff').n >= TEAM) throw new Oops(409, `A team can have ${TEAM} people at most.`); };
+    room();
+    const pin = await freePin(req.body.pin);
+    room();
+    db.run('INSERT INTO staff (name, pin, created_at) VALUES (?,?,?)', nameFree(name), pin, clock());
+    log('Owner', `Added ${name} to the team`);
+    res.status(201).json({ ok: true });
+  });
+  app.post('/api/owner/team/:id', asOwner, async (req, res) => {
+    const p = person(req.params.id);
+    const name = nameFree(text(req.body.name, 'Name', 40), p.id);
+    const pin = req.body.pin ? await freePin(req.body.pin, p.id) : p.pin;
+    db.run('UPDATE staff SET name = ?, pin = ? WHERE id = ?', name, pin, p.id);
+    if (req.body.pin) db.run('DELETE FROM sessions WHERE staff_id = ?', p.id);
+    log('Owner', req.body.pin ? `Gave ${name} a new PIN` : `Changed ${p.name}’s name to ${name}`);
+    res.json({ ok: true });
+  });
+  app.post('/api/owner/team/:id/remove', asOwner, (req, res) => {
+    const p = person(req.params.id);
+    db.run('DELETE FROM staff WHERE id = ?', p.id); // their log-ins go with them
+    log('Owner', `Removed ${p.name} from the team`);
+    res.json({ ok: true });
+  });
+  app.get('/api/owner/activity', asOwner, (req, res) => res.json({
+    people: db.all('SELECT DISTINCT who FROM activity ORDER BY who COLLATE NOCASE').map((r) => r.who),
+    rows: db.all('SELECT a.id, a.at, a.who, a.what, a.member_id, m.name FROM activity a LEFT JOIN members m ON m.id = a.member_id WHERE ? IN (\'\', a.who) ORDER BY a.id DESC LIMIT 80', String(req.query.who || '')),
+  }));
+  // A complete copy of the data, safe to take while the app is running.
+  app.get('/api/owner/backup', asOwner, (req, res, next) => {
+    const file = path.join(os.tmpdir(), `backup-${token(12)}.db`);
+    db.run('VACUUM INTO ?', file);
+    log('Owner', 'Downloaded a backup');
+    res.download(file, `mahogany-backup-${today().date}.db`, (e) => { rm(file, { force: true }, () => {}); if (e && !res.headersSent) next(e); });
   });
 
   // ---- Counter -------------------------------------------------------------
@@ -511,7 +667,11 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   const staffView = (m) => {
     const last = db.get('SELECT at, stamps FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', m.id);
     const promo = activePromo(db, clock());
-    return { id: m.id, name: m.name, look: m.look, phone: m.phone, code: m.code, card: cardOf(db, m), last, can_undo: Boolean(last && clock() - last.at < 15 * 60e3), next_stamps: promo ? promo.multiplier : 1 };
+    const t = today();
+    return { id: m.id, name: m.name, look: m.look, phone: m.phone, code: m.code, card: cardOf(db, m), last, joined_at: m.created_at,
+      history: db.all('SELECT at, stamps FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 6', m.id),
+      games: db.all("SELECT id, court, date, hour FROM bookings WHERE member_id = ? AND status = 'active' AND (date > ? OR (date = ? AND hour >= ?)) ORDER BY date, hour LIMIT 6", m.id, t.date, t.date, t.hour),
+      can_undo: Boolean(last && clock() - last.at < 15 * 60e3), next_stamps: promo ? promo.multiplier : 1 };
   };
   app.get('/api/staff/members', asStaff, (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 60);
@@ -521,6 +681,30 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       ? db.all("SELECT * FROM members WHERE name LIKE ? ESCAPE '\\' OR code = ? OR (? != '' AND phone LIKE ?) ORDER BY name LIMIT 12", like, q.toUpperCase(), digits.length >= 4 ? digits : '', `%${digits}%`)
       : db.all('SELECT m.* FROM members m ORDER BY COALESCE((SELECT MAX(at) FROM visits v WHERE v.member_id = m.id), m.created_at) DESC LIMIT 6');
     res.json(rows.map((m) => ({ id: m.id, name: m.name, look: m.look, phone: m.phone, pos: Math.min(m.pos, db.settings().card_size) })));
+  });
+  // A card for someone at the counter. They pick their own password with the code that the reset below makes.
+  app.post('/api/staff/members', asStaff, async (req, res) => {
+    const name = text(req.body.name, 'Name', 60);
+    const number = phone(req.body.phone);
+    if (req.body.consent !== true) throw new Oops(400, 'Ask them first, then tick the box.');
+    const taken = () => { if (db.get('SELECT 1 FROM members WHERE phone = ?', number)) throw new Oops(409, TAKEN); };
+    taken();
+    const hash = await hashSecret(token());
+    taken(); // again, because someone may have joined with it while the password was being hashed
+    const m = db.run('INSERT INTO members (code, password, name, phone, look, created_at) VALUES (?,?,?,?,?,?)', cardCode(), hash, name, number, firstLook(name), clock());
+    log(req.staff.who, 'Made a card', m.lastInsertRowid);
+    res.status(201).json(staffView(memberFor(m.lastInsertRowid)));
+  });
+  app.post('/api/staff/members/:id/edit', asStaff, (req, res) => {
+    need(req, 'edit');
+    const m = memberFor(req.params.id);
+    const name = text(req.body.name, 'Name', 60);
+    const number = phone(req.body.phone);
+    if (db.get('SELECT 1 FROM members WHERE phone = ? AND id != ?', number, m.id)) throw new Oops(409, 'Another card already uses that number.');
+    db.run('UPDATE members SET name = ?, phone = ? WHERE id = ?', name, number, m.id);
+    log(req.staff.who, 'Changed details', m.id);
+    note.live([m.id], { type: 'card' });
+    res.json({ member: staffView(memberFor(m.id)) });
   });
   app.get('/api/staff/code/:code', asStaff, (req, res) => {
     const m = db.get('SELECT * FROM members WHERE code = ?', req.params.code.toUpperCase());
@@ -533,6 +717,9 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const force = req.body.force === true;
     if (force && req.role !== 'owner') throw new Oops(403, 'Only the owner can stamp again this soon.');
     const r = addVisit(db, m.id, { now: clock(), role: req.role, force });
+    const t = today(); // whoever gets a stamp is here, so their game now or next hour counts as arrived
+    db.run("UPDATE bookings SET arrived_at = ? WHERE member_id = ? AND date = ? AND hour IN (?, ?) AND status = 'active' AND arrived_at IS NULL", clock(), m.id, t.date, t.hour, t.hour + 1);
+    log(req.staff.who, `Added ${r.stamps} ${r.stamps === 1 ? 'stamp' : 'stamps'}`, m.id);
     note.live([m.id], { type: 'stamp', ...r });
     note.push([m.id], r.earned.length
       ? { title: 'You earned a reward!', body: `${r.earned.join(' and ')}. Show your card at the counter.`, url: '/card' }
@@ -542,16 +729,20 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   app.post('/api/staff/members/:id/undo', asStaff, (req, res) => {
     const m = memberFor(req.params.id);
     undoVisit(db, m.id, clock());
+    log(req.staff.who, 'Took back a stamp', m.id);
     note.live([m.id], { type: 'card' });
     res.json({ member: staffView(memberFor(m.id)) });
   });
   app.post('/api/staff/rewards/:id/redeem', asStaff, (req, res) => {
     const r = redeem(db, Number(req.params.id), clock());
+    log(req.staff.who, `Gave a reward: ${r.label}`, r.member_id);
     note.live([r.member_id], { type: 'redeemed', label: r.label });
     res.json({ member: staffView(memberFor(r.member_id)) });
   });
   app.post('/api/staff/members/:id/reset', asStaff, async (req, res) => {
     const m = memberFor(req.params.id);
+    if (clock() - m.created_at > 15 * 60e3) need(req, 'reset'); // a brand-new card always gets its first code
+    log(req.staff.who, 'Showed a password code', m.id);
     const t = token(24);
     db.tx(() => {
       db.run('DELETE FROM resets WHERE member_id = ? OR expires_at < ?', m.id, clock());
@@ -562,6 +753,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   });
   app.post('/api/staff/members/:id/delete', asOwner, (req, res) => {
     removeMember(memberFor(req.params.id));
+    log(req.staff.who, 'Deleted a card');
     res.json({ ok: true });
   });
 
@@ -570,23 +762,94 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const d = req.query.date ? date(req.query.date) : today().date;
     res.json({
       date: d, now: today(), courts: s.courts, open_hour: s.open_hour, close_hour: s.close_hour,
-      week: Array.from({ length: 7 }, (_, i) => addDays(monday(d), i)).map((x) => ({ date: x, booked: db.get("SELECT COUNT(*) n FROM bookings WHERE date = ? AND status = 'active'", x).n })),
-      bookings: db.all("SELECT b.id, b.court, b.hour, b.member_id, m.look, m.phone, COALESCE(m.name, b.guest_name) name FROM bookings b LEFT JOIN members m ON m.id = b.member_id WHERE b.date = ? AND b.status = 'active'", d),
+      week: Array.from({ length: 7 }, (_, i) => addDays(monday(d), i)).map((x) => ({ date: x, booked: db.get("SELECT COUNT(*) n FROM bookings WHERE date = ? AND status = 'active' AND block IS NULL", x).n })),
+      bookings: db.all("SELECT b.id, b.court, b.hour, b.member_id, b.block, b.arrived_at, m.look, m.phone, COALESCE(m.name, b.guest_name) name FROM bookings b LEFT JOIN members m ON m.id = b.member_id WHERE b.date = ? AND b.status = 'active'", d),
     });
   });
   app.post('/api/staff/bookings', asStaff, (req, res) => {
-    const x = checkSlot(req.body);
-    const guest = text(req.body.name, 'Name', 60);
+    const first = checkSlot(req.body, STAFF_AHEAD);
+    const hours = int(req.body.hours ?? 1, 'Hours', 1, 6);
+    const wanted = Array.from({ length: hours }, (_, i) => checkSlot({ ...first, hour: first.hour + i }, STAFF_AHEAD));
+    const m = req.body.member_id ? memberFor(req.body.member_id) : null;
+    const guest = m ? null : text(req.body.name, 'Name', 60);
     db.tx(() => {
-      if (slotTaken(x)) throw new Oops(409, 'That slot is already booked.');
-      book(x, null, guest);
+      const busy = wanted.find(slotTaken);
+      if (busy) throw new Oops(409, hours === 1 ? 'That slot is already booked.' : `Court ${busy.court} is already booked at ${hourLabel(busy.hour)}.`);
+      wanted.forEach((x) => book(x, m?.id ?? null, guest));
     });
+    log(req.staff.who, `Booked ${slotName(first)}${hours > 1 ? ` for ${hours} hours` : ''}${m ? '' : ' for a walk-in'}`, m?.id ?? null);
+    if (m) {
+      note.live([m.id], { type: 'card' });
+      note.push([m.id], { title: 'A court is booked for you', body: `Court ${first.court}, ${dayLabel(first.date)}, ${hourLabel(first.hour)}.`, url: '/card#group-mine' });
+    }
     res.status(201).json({ ok: true });
   });
+  // Closing courts for repairs, events or holidays. Games that are already booked stay as they are.
+  app.post('/api/staff/blocks', asStaff, (req, res) => {
+    need(req, 'close');
+    const s = db.settings();
+    const d = date(req.body.date);
+    const t = today();
+    const courts = [...new Set(Array.isArray(req.body.courts) ? req.body.courts : [])];
+    if (!courts.length) throw new Oops(400, 'Pick at least one court.');
+    courts.forEach((c) => int(c, 'Court', 1, s.courts));
+    const from = int(req.body.from, 'Start time', s.open_hour, s.close_hour - 1);
+    const to = int(req.body.to, 'End time', from + 1, s.close_hour);
+    const reason = text(req.body.reason, 'Reason', 40);
+    const hours = Array.from({ length: to - from }, (_, i) => from + i).filter((h) => d > t.date || h >= t.hour);
+    if (d < t.date || !hours.length) throw new Oops(400, 'That time has already passed.');
+    checkSlot({ court: courts[0], date: d, hour: hours[0] }, STAFF_AHEAD);
+    const out = db.tx(() => {
+      const all = courts.flatMap((court) => hours.map((hour) => ({ court, date: d, hour })));
+      const free = all.filter((x) => !slotTaken(x));
+      if (!free.length) throw new Oops(409, 'Everything in that time is already booked. Move or cancel those games first.');
+      const block = db.get('SELECT COALESCE(MAX(block), 0) + 1 n FROM bookings').n;
+      free.forEach((x) => db.run('UPDATE bookings SET block = ? WHERE id = ?', block, book(x, null, reason)));
+      return { closed: free.length, booked: all.length - free.length };
+    });
+    log(req.staff.who, `Closed ${courts.length === 1 ? `court ${courts[0]}` : `${courts.length} courts`} on ${dayLabel(d)}: ${reason}`);
+    res.status(201).json(out);
+  });
+  app.post('/api/staff/blocks/:block/open', asStaff, (req, res) => {
+    need(req, 'close');
+    const only = req.body.id ? 'AND id = ?' : '';
+    const r = db.run(`UPDATE bookings SET status = 'cancelled' WHERE block = ? AND status = 'active' ${only}`, Number(req.params.block), ...(only ? [Number(req.body.id)] : []));
+    if (!r.changes) throw new Oops(404, 'That time is already open again.');
+    log(req.staff.who, `Opened ${r.changes} closed ${r.changes === 1 ? 'hour' : 'hours'} again`);
+    res.json({ opened: r.changes });
+  });
+  const activeGame = (id) => {
+    const b = db.get("SELECT * FROM bookings WHERE id = ? AND status = 'active' AND block IS NULL", Number(id));
+    if (!b) throw new Oops(404, 'That booking is no longer active.');
+    return b;
+  };
+  app.post('/api/staff/bookings/:id/arrived', asStaff, (req, res) => {
+    const b = activeGame(req.params.id);
+    db.run('UPDATE bookings SET arrived_at = ? WHERE id = ?', req.body.here === false ? null : clock(), b.id);
+    res.json({ ok: true });
+  });
+  app.post('/api/staff/bookings/:id/move', asStaff, (req, res) => {
+    need(req, 'cancel');
+    const b = activeGame(req.params.id);
+    const x = checkSlot(req.body, STAFF_AHEAD);
+    const players = db.tx(() => {
+      if (slotTaken(x)) throw new Oops(409, 'That slot is already booked.');
+      db.run('UPDATE bookings SET court = ?, date = ?, hour = ?, arrived_at = NULL WHERE id = ?', x.court, x.date, x.hour, b.id);
+      const body = (p) => `We need ${p.needed} more for ${dayLabel(x.date)}, ${hourLabel(x.hour)}. Who’s in?`;
+      const posts = db.all("SELECT * FROM posts WHERE booking_id = ? AND status != 'closed'", b.id);
+      posts.forEach((p) => db.run('UPDATE posts SET date = ?, hour = ?, body = ? WHERE id = ?', x.date, x.hour, body(p), p.id));
+      return posts.flatMap((p) => db.all('SELECT member_id id FROM joins WHERE post_id = ?', p.id).map((j) => j.id));
+    });
+    log(req.staff.who, `Moved a game to ${slotName(x)}`, b.member_id);
+    note.push([b.member_id, ...players].filter(Boolean), { title: 'Your game was moved', body: `Now Court ${x.court}, ${dayLabel(x.date)}, ${hourLabel(x.hour)}.`, url: '/card#group-mine' });
+    note.live(null, { type: 'group' });
+    res.json({ ok: true });
+  });
   app.post('/api/staff/bookings/:id/cancel', asStaff, (req, res) => {
-    const b = db.get("SELECT * FROM bookings WHERE id = ? AND status = 'active'", Number(req.params.id));
-    if (!b) throw new Oops(404, 'That booking is already cancelled.');
+    need(req, 'cancel');
+    const b = activeGame(req.params.id);
     cancelBooking(b);
+    log(req.staff.who, `Cancelled ${slotName(b)}`, b.member_id);
     if (b.member_id) {
       note.push([b.member_id], { title: 'Your booking was cancelled', body: `Court ${b.court}, ${dayLabel(b.date)}, ${hourLabel(b.hour)}. Ask the counter for another time.`, url: '/card#book' });
     }
@@ -598,7 +861,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const t = today();
     const from = monday(req.query.week ? date(req.query.week) : t.date);
     res.json({
-      today: t.date, week: from, chart: occupancy(db, from, 7), quiet: quietHours(db, t.date), stats: stats(db, clock()),
+      today: t.date, week: from, chart: occupancy(db, from, 7), quiet: quietHours(db, t.date), stats: stats(db, clock()), ...people(db, clock()),
       promos: db.all('SELECT * FROM promos WHERE ended = 0 AND end_date >= ? ORDER BY start_date', t.date).map(promoView),
       regulars: regulars().length,
     });
@@ -626,8 +889,37 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     note.live(null, { type: 'group' });
     res.json({ ok: true });
   });
+  // The players' group, seen by the court.
+  app.get('/api/owner/group', asOwner, (req, res) => {
+    const t = today();
+    res.json({
+      today: t.date, regulars: regulars().length, posts: groupPosts(null),
+      promos: db.all('SELECT * FROM promos WHERE ended = 0 AND end_date >= ? ORDER BY start_date', t.date).map(promoView), quiet: quietHours(db, t.date),
+    });
+  });
+  app.post('/api/owner/news', asOwner, (req, res) => {
+    announce(addPost({ kind: 'news', body: text(req.body.body, 'Message', 280) }), db.settings().business_name);
+    res.status(201).json({ sent_to: regulars().length });
+  });
+  app.get('/api/owner/players.csv', asOwner, (req, res) => {
+    const { timezone } = db.settings();
+    const on = (ms) => (ms ? local(ms, timezone).date : '');
+    // Quoted, and never starting like a formula, so a spreadsheet shows a name as a name.
+    const cell = (v) => `"${String(v).replace(/^(?=[=+\-@\t\r])/, "'").replaceAll('"', '""')}"`;
+    const number = (p) => (/^63\d{10}$/.test(p) ? `0${p.slice(2, 5)} ${p.slice(5, 8)} ${p.slice(8)}` : p);
+    const rows = db.all(`SELECT m.*, (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id) visits, (SELECT MAX(at) FROM visits v WHERE v.member_id = m.id) last,
+      (SELECT COUNT(*) FROM rewards r WHERE r.member_id = m.id AND r.redeemed_at IS NULL) unused FROM members m ORDER BY m.name`)
+      .map((m) => [m.name, number(m.phone), on(m.created_at), m.visits, on(m.last), m.pos, m.unused]);
+    res.type('text/csv').attachment(`players-${today().date}.csv`)
+      .send(`\ufeff${[['Name', 'Mobile', 'Joined', 'Visits', 'Last visit', 'Stamps on card', 'Unused rewards'], ...rows].map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`);
+  });
+  app.post('/api/owner/staff-logout', asOwner, (req, res) => {
+    const r = db.run("DELETE FROM sessions WHERE role IN ('owner', 'staff') AND token_hash != ?", req.staff.token_hash);
+    log('Owner', 'Logged out all other devices');
+    res.json({ ok: true, count: r.changes });
+  });
   app.get('/api/owner/settings', asOwner, (req, res) => res.json({ ...db.settings(), origin: origin(req) }));
-  app.post('/api/owner/settings', asOwner, async (req, res) => {
+  app.post('/api/owner/settings', asOwner, (req, res) => {
     const b = req.body;
     const size = int(b.card_size, 'Stamps per card', 3, 20);
     if (!Array.isArray(b.rewards) || !b.rewards.length || b.rewards.length > 6) throw new Oops(400, 'Add between 1 and 6 rewards.');
@@ -641,17 +933,15 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
       courts: int(b.courts, 'Courts', 1, 20), players: int(b.players, 'Players per game', 2, 12),
       cooldown_hours: int(b.cooldown_hours, 'Hours between stamps', 0, 72), regular_after: int(b.regular_after, 'Visits to join the group', 0, 50),
       max_upcoming: int(b.max_upcoming, 'Games held at once', 1, 50),
+      booking_on: b.booking_on !== false, book_ahead: int(b.book_ahead, 'Days customers can book ahead', 1, 90),
+      cancel_hours: int(b.cancel_hours, 'Hours before a game', 0, 72), notice: text(b.notice, 'Notice', 160, 0),
+      shared_pin: b.shared_pin !== false, lock_minutes: int(b.lock_minutes, 'Minutes before locking', 0, 240),
+      staff_can: Object.fromEntries(Object.keys(DEFAULTS.staff_can).map((k) => [k, b.staff_can?.[k] !== false])),
       public_url: link(b.public_url, 'Web address'), messenger_url: link(b.messenger_url, 'Messenger group link'),
     };
-    if (b.password || b.pin) {
-      const auth = db.getKey('auth');
-      if (b.password) { secretRules(b.password, '000000'); auth.owner = await hashSecret(b.password); }
-      if (b.pin) { secretRules('x'.repeat(10), b.pin); auth.staff = await hashSecret(b.pin); }
-      db.setKey('auth', auth);
-      if (b.password) db.run("DELETE FROM sessions WHERE role = 'owner' AND token_hash != ?", readSession(db, cookies(req).staff, clock()).token_hash);
-      if (b.pin) db.run("DELETE FROM sessions WHERE role = 'staff'");
-    }
+    if (!next.shared_pin) db.run("DELETE FROM sessions WHERE role = 'staff' AND staff_id IS NULL");
     db.setKey('business', next);
+    log('Owner', 'Changed the settings');
     res.json({ ok: true });
   });
   app.get('/api/owner/join-qr.svg', asOwner, (req, res) => sendQr(res, `${origin(req)}/`));
