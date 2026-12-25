@@ -1,12 +1,11 @@
-import { sendNotification, generateVAPIDKeys } from 'web-push';
+import { sendNotification } from 'web-push';
 import { Oops } from './errors.js';
 
 // Only real browser push services, so a made-up address can't turn this server into a request relay.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/, /\.push\.apple\.com$/, /\.notify\.windows\.com$/];
 
 export function createNotifier(db, { contact }) {
-  let keys = db.getKey('vapid');
-  if (!keys) db.setKey('vapid', (keys = generateVAPIDKeys()));
+  const keys = db.getKey('vapid'); // made by openDb
   const open = new Map(); // member id -> live connections
 
   return {
@@ -40,7 +39,7 @@ export function createNotifier(db, { contact }) {
       for (const res of set || []) res.end();
     },
 
-    subscribe(memberId, sub) {
+    async subscribe(memberId, sub) {
       let host = '';
       try {
         const u = new URL(sub.endpoint);
@@ -49,22 +48,23 @@ export function createNotifier(db, { contact }) {
       const ok = PUSH_HOSTS.some((r) => r.test(host)) && typeof sub.keys?.p256dh === 'string' && typeof sub.keys?.auth === 'string';
       if (!ok) throw new Oops(400, 'This browser’s notifications aren’t supported.');
       const clean = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
-      db.run('INSERT INTO push_subs (endpoint, member_id, sub) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, sub = excluded.sub',
+      await db.run('INSERT INTO push_subs (endpoint, member_id, sub) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, sub = excluded.sub',
         clean.endpoint, memberId, JSON.stringify(clean));
     },
 
     // Lock-screen notification. Never blocks or fails the request that caused it.
     push(memberIds, msg) {
       const vapidDetails = { subject: contact, publicKey: keys.publicKey, privateKey: keys.privateKey };
-      for (const id of memberIds) {
-        for (const row of db.all('SELECT * FROM push_subs WHERE member_id = ?', id)) {
+      // shortcut: a notification still being looked up when the app stops is lost.
+      db.all('SELECT * FROM push_subs WHERE member_id = ANY(?)', memberIds).then((rows) => {
+        for (const row of rows) {
           Promise.resolve().then(() => sendNotification(JSON.parse(row.sub), JSON.stringify(msg), { vapidDetails, TTL: 6 * 3600, timeout: 10000 })).catch((e) => {
             if (e.statusCode === 404 || e.statusCode === 410) {
-              try { db.run('DELETE FROM push_subs WHERE endpoint = ?', row.endpoint); } catch { /* shutting down */ }
+              db.run('DELETE FROM push_subs WHERE endpoint = ?', row.endpoint).catch(() => { /* shutting down */ });
             } else console.error('Notification not delivered:', e.statusCode || e.message);
           });
         }
-      }
+      }).catch((e) => console.error('Notification not delivered:', e.message));
     },
   };
 }

@@ -86,7 +86,7 @@ export async function settings() {
         ${toggle('shared_pin', 'Allow the shared PIN', 'Turn off once everyone on the team has their own.', s.shared_pin)}`)}
       ${box('Auto-lock', `<label class="field"><span>Ask for a PIN again when nobody is using the counter</span><select name="lock_minutes">${locks.map(([n, t]) => `<option value="${n}" ${n === s.lock_minutes ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`)}
       ${box('Logged-in devices', '<div id="devices" class="stack snug"></div>', 'Log out any you don’t recognize, then change the PIN or password it used.')}
-      ${box('Backup', '<a class="btn small" href="/api/owner/backup" download>Download a backup</a>', 'A copy of every card, visit and booking. It holds names and numbers, so keep it somewhere private.')}`)}
+      ${box('Backup', '<a class="btn small" href="/api/owner/backup" download>Download a backup</a>', 'A JSON file with every card, visit, booking and setting. It holds names, numbers, password hashes and keys, so keep it somewhere private. The README says how to restore it.')}`)}
     ${part('activity', '<div id="activity" class="stack"></div>')}
     <div class="save slab dark" hidden><p role="status">You have unsaved changes</p><button type="button" class="btn deep small" data-set="undo">Undo</button><button class="btn go small">Save settings</button></div></form>`;
   const form = $('#settings');

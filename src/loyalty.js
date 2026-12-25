@@ -3,29 +3,30 @@ import { local, addDays } from './time.js';
 
 const UNDO_MS = 15 * 60 * 1000;
 
-export function activePromo(db, now) {
+export async function activePromo(db, now) {
   const { timezone } = db.settings();
   const t = local(now, timezone);
-  return db.all('SELECT * FROM promos WHERE ended = 0 AND start_date <= ? AND end_date >= ? ORDER BY multiplier DESC', t.date, t.date)
+  return (await db.all('SELECT * FROM promos WHERE ended = 0 AND start_date <= ? AND end_date >= ? ORDER BY multiplier DESC, id', t.date, t.date))
     .find((p) => JSON.parse(p.days).includes(t.dow) && t.hour >= p.start_hour && t.hour < p.end_hour);
 }
 
 export function addVisit(db, memberId, { now, role, force = false }) {
-  return db.tx(() => {
+  return db.tx(async (tx) => {
     const s = db.settings();
-    const m = db.get('SELECT * FROM members WHERE id = ?', memberId);
+    // The row lock makes stamps for one card wait their turn, so the cooldown check can't be passed twice.
+    const m = await tx.get('SELECT * FROM members WHERE id = ? FOR UPDATE', memberId);
     if (!m) throw new Oops(404, 'Card not found.');
-    const last = db.get('SELECT at FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', memberId);
+    const last = await tx.get('SELECT at FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', memberId);
     const wait = last ? last.at + s.cooldown_hours * 3600e3 - now : 0;
     if (wait > 0 && !force) {
       const mins = Math.max(1, Math.round((now - last.at) / 60e3));
       const ago = mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} hr`;
       throw new Oops(409, `Already stamped ${ago} ago. One visit counts once every ${s.cooldown_hours} hours.`, { cooldown: true });
     }
-    const promo = activePromo(db, now);
+    const promo = await activePromo({ settings: db.settings, all: tx.all }, now);
     const stamps = promo ? promo.multiplier : 1;
-    const visit = db.run(
-      'INSERT INTO visits (member_id, at, local_date, stamps, pos_before, card_before, by_role) VALUES (?,?,?,?,?,?,?)',
+    const visit = await tx.get(
+      'INSERT INTO visits (member_id, at, local_date, stamps, pos_before, card_before, by_role) VALUES (?,?,?,?,?,?,?) RETURNING id',
       memberId, now, local(now, s.timezone).date, stamps, m.pos, m.card_no, role);
     let { pos, card_no: card } = m;
     const earned = [];
@@ -34,42 +35,49 @@ export function addVisit(db, memberId, { now, role, force = false }) {
       if (pos >= s.card_size) { pos = 0; card++; }
       pos++;
       for (const r of s.rewards.filter((x) => x.at === pos)) {
-        db.run('INSERT INTO rewards (member_id, visit_id, label, earned_at) VALUES (?,?,?,?)', memberId, visit.lastInsertRowid, r.label, now);
+        await tx.run('INSERT INTO rewards (member_id, visit_id, label, earned_at) VALUES (?,?,?,?)', memberId, visit.id, r.label, now);
         earned.push(r.label);
       }
     }
-    db.run('UPDATE members SET pos = ?, card_no = ? WHERE id = ?', pos, card, memberId);
+    await tx.run('UPDATE members SET pos = ?, card_no = ? WHERE id = ?', pos, card, memberId);
     return { stamps, pos, earned, doubled: stamps > 1 };
   });
 }
 
 export function undoVisit(db, memberId, now) {
-  return db.tx(() => {
-    const v = db.get('SELECT * FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', memberId);
+  return db.tx(async (tx) => {
+    await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', memberId);
+    const v = await tx.get('SELECT * FROM visits WHERE member_id = ? ORDER BY at DESC, id DESC LIMIT 1', memberId);
     if (!v || now - v.at > UNDO_MS) throw new Oops(409, 'Only a stamp from the last 15 minutes can be undone.');
-    if (db.get('SELECT 1 FROM rewards WHERE visit_id = ? AND redeemed_at IS NOT NULL', v.id)) {
+    // Every reward of the visit is locked, so none can be redeemed between this check and the delete.
+    const rewards = await tx.all('SELECT redeemed_at FROM rewards WHERE visit_id = ? FOR UPDATE', v.id);
+    if (rewards.some((r) => r.redeemed_at !== null)) {
       throw new Oops(409, 'A reward from that visit was already used, so it can’t be undone.');
     }
-    db.run('DELETE FROM visits WHERE id = ?', v.id); // its unused rewards go with it
-    db.run('UPDATE members SET pos = ?, card_no = ? WHERE id = ?', v.pos_before, v.card_before, memberId);
+    await tx.run('DELETE FROM visits WHERE id = ?', v.id); // its unused rewards go with it
+    await tx.run('UPDATE members SET pos = ?, card_no = ? WHERE id = ?', v.pos_before, v.card_before, memberId);
   });
 }
 
-export function redeem(db, rewardId, now) {
-  const done = db.run('UPDATE rewards SET redeemed_at = ? WHERE id = ? AND redeemed_at IS NULL', now, rewardId);
-  if (!done.changes) throw new Oops(409, 'That reward was already used.');
-  return db.get('SELECT * FROM rewards WHERE id = ?', rewardId);
+export async function redeem(db, rewardId, now) {
+  const done = await db.get('UPDATE rewards SET redeemed_at = ? WHERE id = ? AND redeemed_at IS NULL RETURNING *', now, rewardId);
+  if (!done) throw new Oops(409, 'That reward was already used.');
+  return done;
 }
 
-export function cardOf(db, m) {
+export async function cardOf(db, m) {
   const s = db.settings();
   const pos = Math.min(m.pos, s.card_size);
   const next = s.rewards.filter((r) => r.at > pos).sort((a, b) => a.at - b.at)[0];
+  const [visits, rewards] = await Promise.all([
+    db.get('SELECT COUNT(*) n FROM visits WHERE member_id = ?', m.id),
+    db.all('SELECT id, label, earned_at FROM rewards WHERE member_id = ? AND redeemed_at IS NULL ORDER BY earned_at, id', m.id),
+  ]);
   return {
     pos, size: s.card_size, card_no: m.card_no,
-    visits: db.get('SELECT COUNT(*) n FROM visits WHERE member_id = ?', m.id).n,
+    visits: visits.n,
     next: next ? { label: next.label, left: next.at - pos } : null,
-    rewards: db.all('SELECT id, label, earned_at FROM rewards WHERE member_id = ? AND redeemed_at IS NULL ORDER BY earned_at', m.id),
+    rewards,
   };
 }
 
@@ -83,9 +91,9 @@ export function blocks(s) {
   return out;
 }
 
-export function occupancy(db, from, days) {
+export async function occupancy(db, from, days) {
   const s = db.settings();
-  const rows = db.all("SELECT date, hour FROM bookings WHERE status = 'active' AND block IS NULL AND date >= ? AND date <= ?", from, addDays(from, days - 1));
+  const rows = await db.all("SELECT date, hour FROM bookings WHERE status = 'active' AND block IS NULL AND date >= ? AND date <= ?", from, addDays(from, days - 1));
   const count = new Map();
   for (const r of rows) {
     const k = `${r.date}|${Math.floor((r.hour - s.open_hour) / BLOCK)}`;
@@ -98,8 +106,8 @@ export function occupancy(db, from, days) {
 }
 
 // The longest run of weekday time blocks that stays mostly empty while other hours fill up.
-export function quietHours(db, today) {
-  const rows = occupancy(db, addDays(today, -28), 28);
+export async function quietHours(db, today) {
+  const rows = await occupancy(db, addDays(today, -28), 28);
   const start = addDays(today, -28);
   const weekdays = Array.from({ length: 28 }, (_, i) => i).filter((i) => new Date(`${addDays(start, i)}T00:00:00Z`).getUTCDay() % 6 !== 0);
   const avg = rows.map((r) => weekdays.reduce((t, i) => t + r.days[i], 0) / weekdays.length);
@@ -116,25 +124,32 @@ export function quietHours(db, today) {
 }
 
 // Who comes most, and which regulars stopped coming.
-export function people(db, now) {
+export async function people(db, now) {
   const { timezone } = db.settings();
   const today = local(now, timezone).date;
-  return {
-    top: db.all(`SELECT m.id, m.name, m.look, COUNT(*) visits FROM visits v JOIN members m ON m.id = v.member_id
-      WHERE v.local_date > ? GROUP BY m.id ORDER BY visits DESC, MAX(v.at) DESC LIMIT 5`, addDays(today, -30)),
-    away: db.all(`SELECT m.id, m.name, m.look, m.phone, COUNT(*) visits, MAX(v.at) last FROM visits v JOIN members m ON m.id = v.member_id
-      GROUP BY m.id HAVING visits >= 3 AND MAX(v.local_date) <= ? ORDER BY visits DESC, last DESC LIMIT 10`, addDays(today, -14)),
-  };
+  const [top, away] = await Promise.all([
+    db.all(`SELECT m.id, m.name, m.look, COUNT(*) visits FROM visits v JOIN members m ON m.id = v.member_id
+      WHERE v.local_date > ? GROUP BY m.id ORDER BY visits DESC, MAX(v.at) DESC, m.id LIMIT 5`, addDays(today, -30)),
+    db.all(`SELECT m.id, m.name, m.look, m.phone, COUNT(*) visits, MAX(v.at) AS last FROM visits v JOIN members m ON m.id = v.member_id
+      GROUP BY m.id HAVING COUNT(*) >= 3 AND MAX(v.local_date) <= ? ORDER BY visits DESC, last DESC, m.id LIMIT 10`, addDays(today, -14)),
+  ]);
+  return { top, away };
 }
 
-export function stats(db, now) {
+export async function stats(db, now) {
   const { timezone } = db.settings();
   const today = local(now, timezone).date;
   const ago = (n) => addDays(today, -n);
-  const n = (sql, ...a) => db.get(sql, ...a).n;
-  const active = n('SELECT COUNT(DISTINCT member_id) n FROM visits WHERE local_date > ?', ago(30));
-  const back = n('SELECT COUNT(*) n FROM (SELECT member_id FROM visits WHERE local_date > ? GROUP BY member_id HAVING COUNT(*) > 1)', ago(30));
-  const weekly = db.all('SELECT member_id, local_date FROM visits WHERE local_date > ?', ago(28));
+  const n = async (sql, ...a) => (await db.get(sql, ...a)).n;
+  const [members, visits7, active, back, weekly, saved, waiting] = await Promise.all([
+    n('SELECT COUNT(*) n FROM members'),
+    n('SELECT COUNT(*) n FROM visits WHERE local_date > ?', ago(7)),
+    n('SELECT COUNT(DISTINCT member_id) n FROM visits WHERE local_date > ?', ago(30)),
+    n('SELECT COUNT(*) n FROM (SELECT member_id FROM visits WHERE local_date > ? GROUP BY member_id HAVING COUNT(*) > 1) AS twice', ago(30)),
+    db.all('SELECT member_id, local_date FROM visits WHERE local_date > ?', ago(28)),
+    n("SELECT COUNT(*) n FROM posts WHERE kind = 'player' AND status = 'filled' AND created_at > ?", now - 30 * 864e5),
+    n('SELECT COUNT(*) n FROM rewards WHERE redeemed_at IS NULL'),
+  ]);
   const seen = new Map();
   for (const v of weekly) {
     const w = Math.floor((Date.parse(today) - Date.parse(v.local_date)) / (7 * 864e5));
@@ -142,12 +157,12 @@ export function stats(db, now) {
     seen.get(v.member_id).add(w);
   }
   return {
-    members: n('SELECT COUNT(*) n FROM members'),
-    visits_7d: n('SELECT COUNT(*) n FROM visits WHERE local_date > ?', ago(7)),
+    members,
+    visits_7d: visits7,
     active_30d: active,
     returned_30d: back,
     weekly_regulars: [...seen.values()].filter((x) => x.size >= 3).length,
-    games_saved_30d: n("SELECT COUNT(*) n FROM posts WHERE kind = 'player' AND status = 'filled' AND created_at > ?", now - 30 * 864e5),
-    rewards_waiting: n('SELECT COUNT(*) n FROM rewards WHERE redeemed_at IS NULL'),
+    games_saved_30d: saved,
+    rewards_waiting: waiting,
   };
 }

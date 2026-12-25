@@ -8,7 +8,9 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "restore": "node --env-file-if-exists=.env scripts/restore.js",
+    "check": "node --env-file-if-exists=.env scripts/check-supabase.js",
     "demo": "node scripts/demo.js",
     "test": "node --test"
   },
@@ -17,7 +19,12 @@
     "@fontsource/pacifico": "^5.3.1",
     "express": "^5.3.0",
     "jsqr": "^1.4.0",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "supabase": "^3.8.0"
   }
 }
