@@ -61,6 +61,13 @@ function key(){const r=M(new THREE.TorusGeometry(.56,.23,30,80),C.lime),s=M(new 
 function clipboard(){const b=M(new RoundedBoxGeometry(1.95,2.45,.28,10,.14),C.wood),p=M(new RoundedBoxGeometry(1.6,2,.2,10,.09),C.cream),c=M(new RoundedBoxGeometry(.86,.36,.34,10,.15),C.dark);at(p,0,-.1,.12);at(c,0,1.16,.16);const g=G(b,p,c);
   [.5,-.08,-.66].forEach((y,i)=>{const d=M(new THREE.SphereGeometry(.16,36,26),i<2?C.lime:'#d3b79f');d.scale.z=.55;g.add(at(d,-.5,y,.24),at(M(new RoundedBoxGeometry(i===1?.62:.8,.17,.14,8,.07),C.sage),i===1?.13:.22,y,.23))});g.rotation.z=-.1;return g}
 function tablet(){const b=M(new RoundedBoxGeometry(2.6,1.9,.3,10,.15),C.dark),s=M(new RoundedBoxGeometry(2.14,1.46,.16,10,.07),C.sage),st=M(new RoundedBoxGeometry(1.5,.3,.95,10,.13),C.wood);at(s,0,0,.12);at(st,0,-1.02,-.1);const o=ball(.46);at(o,0,.04,.34);return G(b,s,st,o)}
+const BUTTER='#efc55a',CLAY='#d9825a';
+function sun(n=10,half=false,c=BUTTER,r=CLAY){const g=G(M(new THREE.SphereGeometry(.82,72,54),c));g.children[0].scale.z=.72;for(let i=0;i<n;i++){const a=i/n*Math.PI*2;if(half&&Math.sin(a)<-.1)continue;const k=M(new THREE.CapsuleGeometry(.17,.2,10,28),r);at(k,Math.cos(a)*1.12,Math.sin(a)*1.12,0);k.rotation.z=a-Math.PI/2;g.add(k)}return g}
+function sunrise(){const s=sun(12,true);at(s,0,-.1,-.3);const h=M(new THREE.SphereGeometry(1.5,80,60),C.sage);h.scale.set(.92,.5,.6);at(h,0,-.92,.35);return G(s,h)}
+function moon(){const sh=new THREE.Shape();sh.absarc(0,0,1.12,.883,Math.PI*2-.883,false);sh.absarc(.55,0,.88,Math.PI*2-1.387,1.387,true);
+  const m=M(new THREE.ExtrudeGeometry(sh,{depth:.2,bevelEnabled:true,bevelThickness:.2,bevelSize:.16,bevelOffset:-.1,bevelSegments:14,curveSegments:60}),'#f3dc9c');
+  const st=new THREE.Shape();for(let i=0;i<10;i++){const a=Math.PI/2+i*Math.PI/5,q=i%2?.2:.4;st[i?'lineTo':'moveTo'](Math.cos(a)*q,Math.sin(a)*q)}
+  const k=M(new THREE.ExtrudeGeometry(st,{depth:.1,bevelEnabled:true,bevelThickness:.12,bevelSize:.1,bevelSegments:10}),C.lime);[1,-1].forEach(y=>m.add(at(M(new THREE.SphereGeometry(.17,36,28),'#f3dc9c'),.68,y*.86,.1)));m.rotation.z=.35;at(m,-.1,0,-.1);at(k,.68,.3,0);return G(m,k)}
 function tree(h=1.5,c=C.sage){const t=M(lathe([[0,0],[.2,0],[.13,h*.4],[.12,h*.8],[0,h*.85]],36),C.wood);const g=G(t);[[0,h,0,.6],[.38,h*.82,.1,.42],[-.36,h*.86,-.08,.44],[.05,h*.95,.34,.4],[.05,h*1.35,-.05,.42]].forEach(([x,y,z,r])=>g.add(at(M(new THREE.SphereGeometry(r,40,30),c,{lump:.09,freq:3}),x,y,z)));return g}
 function player(body,band,ry){
   const b=M(lathe([[0,0],[.3,.02],[.36,.2],[.32,.55],[.22,.82],[0,.92]],48),body),h=M(new THREE.SphereGeometry(.27,48,36),body);at(h,0,1.1,0);
@@ -99,6 +106,9 @@ export const defs={
  key:{s:[384,384],cam:{pos:[1,.6,9],look:[0,.24,0],fov:23},o:key},
  clipboard:{s:[384,384],cam:{pos:[1.8,.9,8.8],look:[0,.02,0],fov:19},o:clipboard},
  tablet:{s:[384,384],cam:{pos:[1.8,1.2,8.8],look:[0,-.06,0],fov:19.5},o:tablet},
+ sunrise:{s:[384,384],cam:{pos:[1.2,.9,8.8],look:[.02,-.18,0],fov:21},o:sunrise},
+ sun:{s:[384,384],cam:{pos:[1.2,.9,8.8],look:[0,0,0],fov:19.5},o:()=>sun()},
+ moon:{s:[384,384],cam:{pos:[1.2,.9,8.8],look:[0,0,0],fov:18},o:moon},
  tree:{s:[384,512],cam:{pos:[0,1.6,9],look:[0,1.05,0],fov:16.5},o:()=>tree()},
  logo:{key:3,amb:1.7,s:[1500,820],cam:{pos:[-.9,-.9,22],look:[0,0,0],fov:13.6},o:()=>logo(svgs.logo)},
  icon:{s:[512,512],cam:{pos:[0,0,12],look:[0,0,0],fov:22.6},amb:1.3,bg:'#1c3a29',o:()=>icon(svgs.m)},

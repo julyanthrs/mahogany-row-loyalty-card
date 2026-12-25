@@ -31,7 +31,7 @@ export async function start() {
   if (idleFor() > session.lock_minutes * 60e3 && session.lock_minutes) return lock();
   stillHere(true);
   const tabs = myTabs();
-  app.innerHTML = `<div class="shell"><div class="bar slab dark">${brand(session.business_name)}<nav class="tabs" aria-label="Main"><div class="slab" style="--i:0;--tabs:${tabs.length}"><span class="roller" aria-hidden="true"><i></i></span>${tabs.map(([k, l, d]) => `<button data-tab="${k}">${icon(d)}${l}</button>`).join('')}</div></nav><div class="whoami"><span>${esc(session.who)}</span><button class="linkish out" data-do="logout">Log out</button></div></div><main id="view"></main></div>`;
+  app.innerHTML = `<div class="shell"><div class="bar slab dark">${brand(session.business_name)}<nav class="tabs" aria-label="Main"><div class="slab" style="--i:0;--tabs:${tabs.length}"><span class="roller" aria-hidden="true"><i></i></span>${tabs.map(([k, l, d]) => `<button data-tab="${k}">${icon(d)}${l}</button>`).join('')}</div></nav><div class="whoami">${session.role === 'owner' || session.own_pin ? `<span>${esc(session.who)}</span>` : ''}<button class="linkish out" data-do="logout">Log out</button></div></div><main id="view"></main></div>`;
   const want = location.hash.slice(1);
   await show(tabs.some((t) => t[0] === want) ? want : 'counter');
 }
@@ -91,9 +91,9 @@ async function counter() {
   $('#view').innerHTML = `<div class="counter"><div class="stack">
       <section class="slab box"><div id="cam">${SCAN}</div>
         <label class="field"><span>Or find a player</span><input type="search" id="q" autocomplete="off" placeholder="Name, number or code"></label>
-        <ul class="people" id="found" aria-live="polite" hidden></ul></section>
-      <button class="btn wide newcard" data-do="newcard"><img src="/art/newcard.webp" alt=""><span>Make a new card<small>For someone joining at the counter</small></span></button>
-      <div id="recent"></div></div>
+        <ul class="people" id="found" aria-live="polite" hidden></ul>
+        <div id="recent"></div></section>
+      <button class="btn wide newcard" data-do="newcard"><img src="/art/newcard.webp" alt=""><span>Make a new card<small>For someone joining at the counter</small></span></button></div>
     <div class="stack"><div id="member" aria-live="polite"></div><div id="oncourt"></div></div></div>`;
   drawMember();
   let wait;
@@ -113,10 +113,10 @@ async function find() {
 async function recent() {
   const rows = await api('/api/staff/members');
   const el = $('#recent');
-  if (el) el.innerHTML = fold('recent', 'Recent players', rows.length || 'None yet', rows.length ? `<ul class="people">${rows.map((m) => personRow(m)).join('')}</ul>` : '<p class="muted">Print the poster from Settings so customers can join.</p>', 'slab tinted');
+  if (el) el.innerHTML = fold('recent', 'Recent players', rows.length || 'None yet', rows.length ? `<ul class="people">${rows.map((m) => personRow(m)).join('')}</ul>` : '<p class="muted">Print the poster from Settings so customers can join.</p>', 'recent');
 }
-// Every court this hour and the next one: who is on it, whether they came, and which are free.
-let courtHour = 0; // phones show one hour at a time
+// One row per court: who booked it this hour (or the next), and whether they came.
+let courtHour = 0; // 0 is this hour, 1 the next
 async function onCourt() {
   const s = await api('/api/staff/bookings');
   if (tab !== 'counter' || !$('#oncourt')) return;
@@ -129,20 +129,17 @@ function drawCourts() {
   const hours = [from, from + 1].filter((h) => h < s.close_hour);
   if (courtHour >= hours.length) courtHour = 0;
   const label = (h) => (h === s.now.hour ? 'Now' : h === from ? 'First up' : 'Next');
-  const court = (c, h) => {
+  const h = hours[courtHour];
+  const court = (c) => {
     const b = s.bookings.find((x) => x.court === c && x.hour === h);
-    const no = `<span class="courtno"><span class="sr">Court </span>${c}</span>`;
-    if (!b) return `<li class="spot open"><button data-free="${c}-${h}" aria-label="Court ${c} is open at ${hour(h)}. Book it">${no}<span class="grow">Open</span><span class="plus" aria-hidden="true">+</span></button></li>`;
-    if (b.block) return `<li class="spot closed"><button data-booking="${b.id}">${no}<span class="grow"><b>Closed</b><small>${esc(b.name)}</small></span></button></li>`;
-    return `<li class="spot ${b.member_id ? 'card' : 'guest'} ${b.arrived_at ? 'here' : ''}"><button class="person" ${b.member_id ? `data-open="${b.member_id}"` : `data-booking="${b.id}"`} aria-label="Court ${c}, ${esc(b.name)}, ${b.member_id ? 'open their card' : 'walk-in'}">${no}<span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><span class="grow"><b>${esc(b.name)}</b><small>${b.member_id ? 'Has a card' : 'Walk-in'}</small></span></button>
+    const no = `<span class="courtno">Court ${c}</span>`;
+    if (!b) return `<li class="spot open ${tint(c)}"><button data-free="${c}-${h}" aria-label="Court ${c} is open at ${hour(h)}. Book it">${no}<span class="grow">Open</span><span class="tick" aria-hidden="true">Book</span></button></li>`;
+    if (b.block) return `<li class="spot closed ${tint(c)}"><button data-booking="${b.id}">${no}<span class="grow"><b>Closed</b><small>${esc(b.name)}</small></span></button></li>`;
+    return `<li class="spot ${tint(c)}"><button ${b.member_id ? `data-open="${b.member_id}"` : `data-booking="${b.id}"`} aria-label="Court ${c}, ${esc(b.name)}, ${b.member_id ? 'open their card' : 'walk-in'}">${no}<span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><span class="grow"><b>${esc(b.name)}</b>${b.member_id ? '' : '<small>Walk-in</small>'}</span></button>
       <button class="tick" data-arrived="${b.id}" aria-pressed="${Boolean(b.arrived_at)}" aria-label="${esc(b.name)} ${b.arrived_at ? 'is here' : 'has arrived'}">${b.arrived_at ? `${CHECK}Here` : 'Arrived?'}</button></li>`;
   };
-  const games = (h) => s.bookings.filter((b) => b.hour === h && !b.block);
-  const count = (h) => { const g = games(h); return g.length ? `${g.filter((b) => b.arrived_at).length} of ${g.length} here` : 'No games'; };
-  const block = (h, i) => `<div class="hourbox ${h === s.now.hour ? 'now' : ''} ${i === courtHour ? '' : 'offhour'}"><h3><span class="when">${label(h)}</span>${hour(h)}<small>${count(h)}</small></h3><ul>${span(1, s.courts + 1).map((c) => court(c, h)).join('')}</ul></div>`;
-  const html = `<section class="slab box oncourt"><div class="ochead"><h2>On court</h2>${hours.length ? '<ul class="legend" aria-label="Colors"><li class="k-has">Has a card</li><li class="k-guest">Walk-in</li><li class="k-here">Here</li></ul>' : ''}</div>
-    ${hours.length > 1 ? `<div class="seg parts" role="group" aria-label="Hour">${hours.map((h, i) => `<button data-courthour="${i}" aria-pressed="${i === courtHour}">${label(h)}, ${hour(h)}<small>${count(h)}</small></button>`).join('')}</div>` : ''}
-    ${hours.length ? `<div class="hours">${hours.map(block).join('')}</div>` : '<p class="muted">That’s all for today.</p>'}</section>`;
+  const html = `<section class="slab box oncourt"><div class="ochead"><h2>On court</h2>${hours.length > 1 ? `<div class="seg" role="group" aria-label="Hour">${hours.map((x, i) => `<button data-courthour="${i}" aria-pressed="${i === courtHour}">${label(x)}, ${hour(x)}</button>`).join('')}</div>` : hours.length ? `<p class="muted">${label(h)}, ${hour(h)}</p>` : ''}</div>
+    ${hours.length ? `<ul class="courtlist">${span(1, s.courts + 1).map(court).join('')}</ul>` : '<p class="muted">That’s all for today.</p>'}</section>`;
   const el = $('#oncourt');
   if (el.dataset.was !== html) { el.innerHTML = html; el.dataset.was = html; }
 }
@@ -239,6 +236,8 @@ async function showCode({ id, name }, title = `Scan with ${esc(name)}’s phone`
 }
 
 // ---- Bookings ----
+const tint = (c) => `c${(c - 1) % 5 + 1}`; // every court keeps its own color, here and at the counter
+const SKY = { Morning: 'sunrise', Afternoon: 'sun', Evening: 'moon' };
 const redraw = () => (tab === 'counter' ? onCourt() : bookings()); // these pop-ups open from both pages
 async function bookings() {
   const want = sheetDate;
@@ -254,15 +253,15 @@ async function bookings() {
   const courts = Array.from({ length: s.courts }, (_, i) => i + 1);
   const cell = (c, h, past) => {
     const b = at.get(`${c}-${h}`);
-    if (!b) return `<td><button class="free" data-free="${c}-${h}" ${past ? 'disabled' : ''} aria-label="${past ? `Court ${c}, ${hour(h)}, not used` : `Book court ${c}, ${hour(h)}`}">${past ? '' : '+'}</button></td>`;
-    if (b.block) return `<td><button class="shut ${past ? 'past' : ''}" data-booking="${b.id}" aria-label="Court ${c}, ${hour(h)}, closed: ${esc(b.name)}"><b>Closed</b><span>${esc(b.name)}</span></button></td>`;
+    if (!b) return `<td class="${tint(c)}"><button class="free" data-free="${c}-${h}" ${past ? 'disabled' : ''} aria-label="${past ? `Court ${c}, ${hour(h)}, not used` : `Book court ${c}, ${hour(h)}`}">${past ? '' : '+'}</button></td>`;
+    if (b.block) return `<td class="${tint(c)}"><button class="shut ${past ? 'past' : ''}" data-booking="${b.id}" aria-label="Court ${c}, ${hour(h)}, closed: ${esc(b.name)}"><b>Closed</b><span>${esc(b.name)}</span></button></td>`;
     const [first, ...rest] = b.name.split(' ');
-    return `<td><button class="has ${b.member_id ? '' : 'guest'} ${past ? 'past' : ''} ${b.arrived_at ? 'here' : ''}" data-booking="${b.id}" aria-label="${esc(b.name)}, court ${c}, ${hour(h)}${b.member_id ? '' : ', walk-in'}${b.arrived_at ? ', arrived' : ''}"><span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><span class="who-in"><b>${esc(first)}</b> <span class="last">${esc(rest.join(' '))}</span>${rest.length ? `<span class="initial">${esc(rest.at(-1)[0])}.</span>` : ''}</span></button></td>`;
+    return `<td class="${tint(c)}"><button class="has ${b.member_id ? '' : 'guest'} ${past ? 'past' : ''} ${b.arrived_at ? 'here' : ''}" data-booking="${b.id}" aria-label="${esc(b.name)}, court ${c}, ${hour(h)}${b.member_id ? '' : ', walk-in'}${b.arrived_at ? ', arrived' : ''}"><span class="face-s">${b.look ? avatar(b.look) : '<img src="/art/ball-s.webp" alt="">'}</span><span class="who-in"><b>${esc(first)}</b> <span class="last">${esc(rest.join(' '))}</span>${rest.length ? `<span class="initial">${esc(rest.at(-1)[0])}.</span>` : ''}${b.member_id ? '' : '<small>Walk-in</small>'}</span>${b.arrived_at ? `<span class="ok">${CHECK}</span>` : ''}</button></td>`;
   };
   const parts = PARTS.map(([name, a, z]) => ({ name, from: Math.max(a, s.open_hour), to: Math.min(z, s.close_hour) })).filter((p) => p.from < p.to)
     .map((p) => ({ ...p, booked: games.filter((b) => b.hour >= p.from && b.hour < p.to).length, all: s.courts * (p.to - p.from) }));
   const showing = parts.find((p) => p.name === sheetPart) || (today && parts.find((p) => s.now.hour < p.to)) || parts[0];
-  const body = (p) => `<tbody data-in="${p.name}" class="${p === showing ? '' : 'offpart'}"><tr class="part"><th scope="colgroup" colspan="${s.courts + 1}"><span>${p.name}<small>${p.booked} of ${p.all} booked</small></span></th></tr>${Array.from({ length: p.to - p.from }, (_, i) => {
+  const body = (p) => `<tbody data-in="${p.name}" class="${p.name.toLowerCase()} ${p === showing ? '' : 'offpart'}"><tr class="part"><th scope="colgroup" colspan="${s.courts + 1}"><div><span><img src="/art/${SKY[p.name]}.webp" alt="">${p.name}<small>${p.booked} of ${p.all} booked</small></span></div></th></tr>${Array.from({ length: p.to - p.from }, (_, i) => {
     const h = p.from + i;
     return `<tr class="${today && h === s.now.hour ? 'now' : ''} ${courts.some((c) => at.has(`${c}-${h}`)) ? '' : 'lean'}"><th scope="row"><span>${hour(h)}</span></th>${courts.map((c) => cell(c, h, gone(h))).join('')}</tr>`;
   }).join('')}</tbody>`;
@@ -274,10 +273,10 @@ async function bookings() {
       <div class="month">${arrow('data-shift="-7"', 'Previous week', true)}<h1>${day(s.date, { weekday: 'long', month: 'long', day: 'numeric' })}</h1>${arrow('data-shift="7"', 'Next week', false)}</div>
       <div class="jump"><button class="btn small" data-goto="${s.now.date}" ${today ? 'disabled' : ''}>Today</button>${dateButton(s.date, 'Go to a date', 'data-do="calendar"')}</div>
       <div class="week" role="group" aria-label="Day">${s.week.map(dayKey).join('')}</div></section>
-    <section class="slab sheetbox"><div class="tally"><p><span><b>${games.length}</b>booked</span><span><b>${open}</b>${today ? 'still open' : 'open'}</span></p>${s.date >= s.now.date && session.can.close ? '<button class="btn small" data-do="close">Close courts</button>' : ''}
-      <ul aria-label="Colors"><li class="k-has">Has a card</li><li class="k-guest">Walk-in</li><li class="k-free">Open</li>${s.bookings.some((b) => b.block) ? '<li class="k-shut">Closed</li>' : ''}</ul></div>
-      <div class="seg parts" role="group" aria-label="Part of the day">${parts.map((p) => `<button data-sheetpart="${p.name}" aria-pressed="${p === showing}">${p.name}<small>${p.booked} booked</small></button>`).join('')}</div>
-      <div class="table"><table class="sheet" style="--n:${s.courts}"><thead><tr><td></td>${courts.map((c) => `<th scope="col">Court ${c}</th>`).join('')}</tr></thead>${parts.map(body).join('')}</table></div></section></div>`;
+    <section class="slab sheetbox"><div class="tally"><p><span><b>${games.length}</b>booked</span><span><b>${open}</b>open</span></p>${s.date >= s.now.date && session.can.close ? '<button class="btn small" data-do="close">Close courts</button>' : ''}
+      <ul aria-label="Colors"><li class="k-free">Open</li><li class="k-guest">Walk-in</li><li class="k-here">${CHECK}Here</li>${s.bookings.some((b) => b.block) ? '<li class="k-shut">Closed</li>' : ''}</ul></div>
+      <div class="seg parts" role="group" aria-label="Part of the day">${parts.map((p) => `<button data-sheetpart="${p.name}" class="${p.name.toLowerCase()}" aria-pressed="${p === showing}">${p.name}<small>${p.booked} booked</small></button>`).join('')}</div>
+      <div class="table"><table class="sheet" style="--n:${s.courts}"><thead><tr><td></td>${courts.map((c) => `<th scope="col" class="${tint(c)}"><span>Court ${c}</span></th>`).join('')}</tr></thead>${parts.map(body).join('')}</table></div></section></div>`;
   $('.table').scrollLeft = left;
 }
 function goTo(date, focus) {

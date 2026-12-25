@@ -195,6 +195,99 @@ export function wireDates(form, today, min = today) {
   });
 }
 
+// Every drop-down gets a clay list. The real <select> stays behind it, so forms and code keep using it as usual.
+function clayList(sel) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pick';
+  btn.innerHTML = `<span></span>${CHEVRON}`;
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
+  const name = sel.closest('label')?.querySelector('span')?.textContent || sel.getAttribute('aria-label') || '';
+  sel.before(btn);
+  sel.classList.add('sr');
+  sel.tabIndex = -1;
+  sel.setAttribute('aria-hidden', 'true');
+  const sync = () => {
+    const text = sel.selectedOptions[0]?.textContent ?? 'None open';
+    btn.firstChild.textContent = text;
+    btn.setAttribute('aria-label', `${name}: ${text}`);
+    btn.disabled = sel.disabled || !sel.options.length;
+  };
+  sync();
+  new MutationObserver(sync).observe(sel, { childList: true, attributes: true, attributeFilter: ['disabled'] });
+  sel.addEventListener('change', sync);
+  sel.addEventListener('focus', () => btn.focus());
+  sel.form?.addEventListener('reset', () => setTimeout(sync));
+  let list;
+  let wasOpen = false; // a tap on the box closes an open list by itself, so it mustn't open it again
+  const open = () => {
+    const pop = list = document.createElement('div');
+    pop.className = 'options';
+    pop.popover = 'auto';
+    pop.setAttribute('role', 'listbox');
+    pop.setAttribute('aria-label', name);
+    pop.innerHTML = [...sel.options].map((o, i) => `<button type="button" role="option" tabindex="-1" data-n="${i}" aria-selected="${o.selected}" ${o.disabled ? 'disabled' : ''}>${esc(o.textContent)}</button>`).join('');
+    (sel.closest('dialog') || document.body).append(pop);
+    const place = () => {
+      const b = btn.getBoundingClientRect();
+      const under = innerHeight - b.bottom - 20;
+      const over = b.top - 20;
+      const up = under < Math.min(pop.scrollHeight + 4, 250) && over > under;
+      pop.classList.toggle('up', up);
+      pop.style.cssText = `min-width:${b.width}px;max-height:${Math.min(334, up ? over : under)}px;${up ? `bottom:${innerHeight - b.top + 8}px` : `top:${b.bottom + 8}px`}`;
+      pop.style.left = `${Math.max(12, Math.min(b.left, innerWidth - pop.offsetWidth - 12))}px`;
+    };
+    const follow = (e) => { if (!pop.contains(e.target)) place(); };
+    const pick = (o) => {
+      const changed = sel.selectedIndex !== Number(o.dataset.n);
+      sel.selectedIndex = Number(o.dataset.n);
+      pop.hidePopover();
+      btn.focus({ preventScroll: true });
+      if (changed) for (const t of ['input', 'change']) sel.dispatchEvent(new Event(t, { bubbles: true }));
+    };
+    pop.addEventListener('click', (e) => { e.stopPropagation(); const o = e.target.closest('[data-n]'); if (o) pick(o); });
+    let typed = '';
+    let typedAt = 0;
+    pop.addEventListener('keydown', (e) => {
+      const all = $$('[data-n]:not(:disabled)', pop);
+      const at = all.indexOf(document.activeElement);
+      let to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1, PageDown: at + 5, PageUp: at - 5 }[e.key];
+      if (e.key === 'Tab') { pop.hidePopover(); btn.focus(); return; }
+      if (to === undefined && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey) {
+        typed = e.timeStamp - typedAt > 800 ? e.key.toLowerCase() : typed + e.key.toLowerCase();
+        typedAt = e.timeStamp;
+        const hit = all.findIndex((o) => o.textContent.toLowerCase().startsWith(typed));
+        if (hit >= 0) to = hit;
+      }
+      if (to === undefined) return;
+      e.preventDefault();
+      all[Math.max(0, Math.min(all.length - 1, to))].focus();
+    });
+    pop.addEventListener('toggle', (e) => {
+      if (e.newState === 'open') return;
+      btn.setAttribute('aria-expanded', 'false');
+      removeEventListener('scroll', follow, true);
+      removeEventListener('resize', place);
+      if (list === pop) list = null;
+      setTimeout(() => pop.remove(), 220);
+    });
+    pop.showPopover();
+    place();
+    btn.setAttribute('aria-expanded', 'true');
+    addEventListener('scroll', follow, true);
+    addEventListener('resize', place);
+    const on = $('[aria-selected=true]', pop) || $('[data-n]', pop);
+    pop.scrollTop = on.offsetTop - pop.clientHeight / 2 + on.offsetHeight / 2;
+    on.focus({ preventScroll: true });
+  };
+  btn.addEventListener('pointerdown', () => { wasOpen = Boolean(list?.matches(':popover-open')); });
+  btn.addEventListener('click', () => { if (!wasOpen) open(); wasOpen = false; });
+  btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } });
+}
+const dress = (el) => { for (const s of el.matches?.('select') ? [el] : el.querySelectorAll?.('select') ?? []) if (!s.classList.contains('sr')) clayList(s); };
+new MutationObserver((all) => { for (const m of all) m.addedNodes.forEach(dress); }).observe(document.documentElement, { childList: true, subtree: true });
+
 export function dialog(html, onSubmit, cls = '') {
   const d = document.createElement('dialog');
   d.className = cls;

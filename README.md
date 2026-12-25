@@ -34,7 +34,7 @@ when it starts. The demo log-ins are at the top of `scripts/demo.js`.
 ### What's on the staff side
 
 - **Counter:** scan or find a player, add stamps, hand over rewards, and make a card for someone joining at the counter. **On court**
-  shows every court this hour and the next: tick players off as they arrive, book an open court, or tap a walk-in to move or cancel.
+  shows who booked each court this hour, or the next: tick players off as they arrive, book an open court, or tap a walk-in to move or cancel.
 - **Bookings:** book for a player or a walk-in (up to 6 hours), move or cancel a game, and close courts for repairs or events.
 - **Group:** post offers and announcements, and take down posts.
 - **Reports:** how full the courts are, top players, regulars who stopped coming, and a player list to download.
