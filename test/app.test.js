@@ -670,3 +670,41 @@ test('ids and text that Postgres would choke on are a clean “not found”, not
   assert.equal((await ana.post('/api/bookings/abc/cancel')).status, 404);
   assert.equal((await ana.post('/api/me/name', { name: 'A\u0000na' })).status, 200);
 });
+
+test('a card deleted while its owner is mid-action gives a clean answer, not a crash', async (t) => {
+  const w = await world(t);
+  // Deletes the card just as the action's transaction is about to start.
+  const vanish = (id) => {
+    const tx = w.db.tx;
+    w.db.tx = async (fn) => { w.db.tx = tx; await w.db.run('DELETE FROM members WHERE id = ?', id); return tx(fn); };
+  };
+  const host = await w.join('Host');
+  await host.stamp();
+  await host.post('/api/bookings', { court: 1, date: '2027-01-05', hour: 18 });
+  await host.post(`/api/bookings/${(await host.me()).bookings[0].id}/find-player`, { needed: 1 });
+  const post = (await host.get('/api/group')).data.posts[0];
+  for (const [name, action, want] of [
+    ['join', (c) => c.post(`/api/group/${post.id}/join`), 401],
+    ['group post', (c) => c.post('/api/group', { body: 'hi' }), 401],
+    ['staff booking', (c) => w.staff.post('/api/staff/bookings', { court: 2, date: '2027-01-05', hour: 9, member_id: c.id }), 404],
+    ['reset code', (c) => w.staff.post(`/api/staff/members/${c.id}/reset`), 404],
+  ]) {
+    const c = await w.join(name);
+    await c.stamp();
+    vanish(c.id);
+    assert.equal((await action(c)).status, want, name);
+  }
+  // Deleted just after the booking is saved, before the activity line is written.
+  const late = await w.join('Late');
+  const tx = w.db.tx;
+  w.db.tx = async (fn) => { w.db.tx = tx; const out = await tx(fn); await w.db.run('DELETE FROM members WHERE id = ?', late.id); return out; };
+  assert.equal((await w.staff.post('/api/staff/bookings', { court: 3, date: '2027-01-05', hour: 9, member_id: late.id })).status, 201);
+});
+
+test('two people can’t end up with the same PIN, even when saved at once', async (t) => {
+  const w = await world(t);
+  const add = (name) => w.owner.post('/api/owner/team', { name, pin: '731904' });
+  assert.deepEqual((await Promise.all([add('Bea'), add('Carlo')])).map((r) => r.status).sort(), [201, 409]);
+  const both = await Promise.all([w.owner.post('/api/owner/pin', { pin: '640271' }), w.owner.post('/api/owner/team', { name: 'Dino', pin: '640271' })]);
+  assert.equal(both.filter((r) => r.status === 409).length, 1, 'the shared PIN counts too');
+});

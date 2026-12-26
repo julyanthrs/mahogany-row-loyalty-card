@@ -122,9 +122,13 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   const allowed = (role) => (role === 'owner' ? { cancel: true, close: true, edit: true, reset: true } : { ...DEFAULTS.staff_can, ...db.settings().staff_can });
   const need = (req, what) => { if (!allowed(req.role)[what]) throw new Oops(403, 'Ask the owner to do that. It’s turned off for staff.'); };
   // Who did what at the counter. Kept for 90 days, and a customer's lines go when their card goes.
-  const log = async (who, what, memberId = null) => {
-    await db.run('DELETE FROM activity WHERE at < ?', clock() - 90 * 864e5);
-    await db.run('INSERT INTO activity (at, who, what, member_id) VALUES (?,?,?,?)', clock(), who, what, memberId);
+  // One statement, so it costs one round trip. A card deleted a moment ago leaves the line without a player.
+  const log = (who, what, memberId = null) => db.run('WITH old AS (DELETE FROM activity WHERE at < ?) INSERT INTO activity (at, who, what, member_id) VALUES (?,?,?,(SELECT id FROM members WHERE id = ? FOR KEY SHARE))',
+    clock() - 90 * 864e5, clock(), who, what, memberId);
+  // Taken first by every transaction that adds something for a player. Deleting an account locks the same row first,
+  // so the two can't deadlock, and nothing is added for a card that is already gone.
+  const holdMember = async (tx, id, status = 401, message = 'Log in first.') => {
+    if (!(await tx.get('SELECT id FROM members WHERE id = ? FOR KEY SHARE', id))) throw new Oops(status, message);
   };
   const slotName = (x) => `Court ${x.court}, ${dayLabel(x.date)}, ${hourLabel(x.hour)}`;
   const asOwner = [asStaff, (req, res, next) => {
@@ -399,7 +403,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const after = await db.tx(async (tx) => {
       await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', m.id); // no new bookings while this runs
       const tell = [];
-      for (const b of await tx.all(`SELECT * FROM bookings WHERE member_id = ? AND status = 'active' AND ${ahead} ORDER BY id`, m.id, t.date, t.date, t.hour)) tell.push(await cancelBooking(tx, b));
+      for (const b of await tx.all(`SELECT * FROM bookings WHERE member_id = ? AND status = 'active' AND ${ahead} ORDER BY id FOR UPDATE`, m.id, t.date, t.date, t.hour)) tell.push(await cancelBooking(tx, b));
       const games = await tx.all(`SELECT p.* FROM posts p JOIN joins j ON j.post_id = p.id WHERE j.member_id = ? AND p.status != 'closed' AND (p.date > ? OR (p.date = ? AND p.hour >= ?)) ORDER BY p.id`, m.id, t.date, t.date, t.hour);
       for (const p of games) tell.push(await leaveGame(tx, p, m));
       await tx.run("UPDATE bookings SET member_id = NULL, guest_name = 'Past player' WHERE member_id = ? AND status = 'active'", m.id);
@@ -461,6 +465,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const b = await ownBooking(req);
     const needed = int(req.body.needed, 'Players needed', 1, s.players - 1);
     const post = await db.tx(async (tx) => {
+      await holdMember(tx, req.member.id);
       // Locked so the game can't be asked about twice, or cancelled in the middle of asking.
       const game = await tx.get("SELECT * FROM bookings WHERE id = ? AND status = 'active' FOR UPDATE", b.id);
       if (!game) throw new Oops(404, 'That booking is no longer active.');
@@ -476,7 +481,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
 
   app.post('/api/group', asRegular, async (req, res) => {
     const post = await db.tx(async (tx) => {
-      await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', req.member.id);
+      if (!(await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', req.member.id))) throw new Oops(401, 'Log in first.');
       const recent = (await tx.get('SELECT COUNT(*) n FROM posts WHERE member_id = ? AND created_at > ?', req.member.id, clock() - 3600e3)).n;
       if (recent >= 5) throw new Oops(429, 'That’s a lot of posts. Try again in an hour.');
       return addPost(tx, { kind: 'message', member_id: req.member.id, body: text(req.body.body, 'Message', 280) });
@@ -495,6 +500,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const p = await openGame(req);
     if (p.member_id === req.member.id) throw new Oops(400, 'This is your own game.');
     const full = await db.tx(async (tx) => {
+      await holdMember(tx, req.member.id);
       // One join at a time per game, so the last place can't be given twice.
       if (!(await tx.get("SELECT id FROM posts WHERE id = ? AND status != 'closed' FOR UPDATE", p.id))) throw new Oops(404, 'That game is no longer open.');
       const n = (await tx.get('SELECT COUNT(*) n FROM joins WHERE post_id = ?', p.id)).n;
@@ -569,6 +575,13 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (await pinOwner(pin, except)) throw new Oops(409, 'Pick a different PIN.');
     return hashSecret(pin);
   };
+  // Checking that a PIN is free and saving it happens one at a time. (One server process, like the settings cache.)
+  let pinQueue = Promise.resolve();
+  const onePinAtATime = (fn) => {
+    const run = pinQueue.then(fn);
+    pinQueue = run.catch(() => {});
+    return run;
+  };
   app.post('/api/staff/login', async (req, res) => {
     logins.check(req.ip, clock());
     logins.hit(req.ip, clock()); // counted before the slow check, so parallel guesses can't slip through
@@ -618,8 +631,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     logins.check(key, clock());
     logins.hit(key, clock()); // also counted when the new PIN is refused, so nobody can fish for someone else's
     if (!(await checkSecret(String(req.body.current || '').slice(0, 200), (await db.get('SELECT pin FROM staff WHERE id = ?', id))?.pin))) throw new Oops(403, 'Your current PIN is wrong.');
-    const hash = await freePin(req.body.pin, id);
-    await db.run('UPDATE staff SET pin = ? WHERE id = ?', hash, id);
+    await onePinAtATime(async () => db.run('UPDATE staff SET pin = ? WHERE id = ?', await freePin(req.body.pin, id), id));
     await db.run('DELETE FROM sessions WHERE staff_id = ? AND token_hash != ?', id, req.staff.token_hash);
     logins.clear(key);
     await log(req.staff.who, 'Changed their PIN');
@@ -638,8 +650,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     res.json({ ok: true });
   });
   app.post('/api/owner/pin', asOwner, async (req, res) => {
-    const staff = await freePin(req.body.pin, 0);
-    await db.mergeKey('auth', { staff });
+    await onePinAtATime(async () => db.mergeKey('auth', { staff: await freePin(req.body.pin, 0) }));
     await db.run("DELETE FROM sessions WHERE role = 'staff' AND staff_id IS NULL");
     await log('Owner', 'Changed the shared PIN');
     res.json({ ok: true });
@@ -663,11 +674,13 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const name = await nameFree(text(req.body.name, 'Name', 40));
     const room = async (q) => { if ((await q.get('SELECT COUNT(*) n FROM staff')).n >= TEAM) throw new Oops(409, `A team can have ${TEAM} people at most.`); };
     await room(db);
-    const pin = await freePin(req.body.pin);
-    await teamTx(async (tx) => {
-      await room(tx);
-      await nameFree(name, 0, tx);
-      await tx.run('INSERT INTO staff (name, pin, created_at) VALUES (?,?,?)', name, pin, clock());
+    await onePinAtATime(async () => {
+      const pin = await freePin(req.body.pin);
+      await teamTx(async (tx) => {
+        await room(tx);
+        await nameFree(name, 0, tx);
+        await tx.run('INSERT INTO staff (name, pin, created_at) VALUES (?,?,?)', name, pin, clock());
+      });
     });
     await log('Owner', `Added ${name} to the team`);
     res.status(201).json({ ok: true });
@@ -675,12 +688,13 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
   app.post('/api/owner/team/:id', asOwner, async (req, res) => {
     const p = await person(req.params.id);
     const name = await nameFree(text(req.body.name, 'Name', 40), p.id);
-    const pin = req.body.pin ? await freePin(req.body.pin, p.id) : p.pin;
-    await teamTx(async (tx) => {
+    const save = (pin) => teamTx(async (tx) => {
       await nameFree(name, p.id, tx);
-      await tx.run('UPDATE staff SET name = ?, pin = ? WHERE id = ?', name, pin, p.id);
-      if (req.body.pin) await tx.run('DELETE FROM sessions WHERE staff_id = ?', p.id);
+      // Without a new PIN the old one is left alone, so a change the player made meanwhile isn't undone.
+      await tx.run('UPDATE staff SET name = ?, pin = COALESCE(?, pin) WHERE id = ?', name, pin, p.id);
+      if (pin) await tx.run('DELETE FROM sessions WHERE staff_id = ?', p.id);
     });
+    await (req.body.pin ? onePinAtATime(async () => save(await freePin(req.body.pin, p.id))) : save(null));
     await log('Owner', req.body.pin ? `Gave ${name} a new PIN` : `Changed ${p.name}’s name to ${name}`);
     res.json({ ok: true });
   });
@@ -762,8 +776,10 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     if (force && req.role !== 'owner') throw new Oops(403, 'Only the owner can stamp again this soon.');
     const r = await addVisit(db, m.id, { now: clock(), role: req.role, force });
     const t = today(); // whoever gets a stamp is here, so their game now or next hour counts as arrived
-    await db.run("UPDATE bookings SET arrived_at = ? WHERE member_id = ? AND date = ? AND hour IN (?, ?) AND status = 'active' AND arrived_at IS NULL", clock(), m.id, t.date, t.hour, t.hour + 1);
-    await log(req.staff.who, `Added ${r.stamps} ${r.stamps === 1 ? 'stamp' : 'stamps'}`, m.id);
+    await Promise.all([
+      db.run("UPDATE bookings SET arrived_at = ? WHERE member_id = ? AND date = ? AND hour IN (?, ?) AND status = 'active' AND arrived_at IS NULL", clock(), m.id, t.date, t.hour, t.hour + 1),
+      log(req.staff.who, `Added ${r.stamps} ${r.stamps === 1 ? 'stamp' : 'stamps'}`, m.id),
+    ]);
     note.live([m.id], { type: 'stamp', ...r });
     note.push([m.id], r.earned.length
       ? { title: 'You earned a reward!', body: `${r.earned.join(' and ')}. Show your card at the counter.`, url: '/card' }
@@ -789,7 +805,8 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     await log(req.staff.who, 'Showed a password code', m.id);
     const t = token(24);
     await db.tx(async (tx) => {
-      await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', m.id); // so only one code is ever live
+      // Locked so only one code is ever live.
+      if (!(await tx.get('SELECT id FROM members WHERE id = ? FOR UPDATE', m.id))) throw new Oops(404, 'Card not found.');
       await tx.run('DELETE FROM resets WHERE member_id = ? OR expires_at < ?', m.id, clock());
       await tx.run('INSERT INTO resets (token_hash, member_id, expires_at) VALUES (?,?,?)', sha(t), m.id, clock() + 15 * 60e3);
     });
@@ -823,6 +840,7 @@ export function createApp({ db, clock = Date.now, setupCode = null, trustProxy =
     const m = req.body.member_id ? await memberFor(req.body.member_id) : null;
     const guest = m ? null : text(req.body.name, 'Name', 60);
     await db.tx(async (tx) => {
+      if (m) await holdMember(tx, m.id, 404, 'Card not found.');
       for (const x of wanted) {
         if (!(await book(tx, x, m?.id ?? null, guest))) throw new Oops(409, hours === 1 ? 'That slot is already booked.' : `Court ${x.court} is already booked at ${hourLabel(x.hour)}.`);
       }

@@ -33,7 +33,8 @@ export function postgres() {
   }
   pg.types.setTypeParser(20, Number); // bigint: ids, counts and millisecond times all fit in a JS number
   const ca = readFileSync(new URL('../supabase/prod-ca-2021.crt', import.meta.url), 'utf8'); // Supabase's public certificate
-  const pool = new pg.Pool({ ssl: { ca }, max: 10, connectionTimeoutMillis: 10000 });
+  // Connections are kept open: a new one costs several round trips to Supabase before the first query.
+  const pool = new pg.Pool({ ssl: { ca }, max: 10, connectionTimeoutMillis: 10000, idleTimeoutMillis: 0, keepAlive: true, query_timeout: 20000 });
   pool.on('error', (e) => console.error('Database connection lost:', e.message));
   pool.on('connect', (c) => c.on('error', () => {})); // the query that needed it fails instead of the whole app
   return {
