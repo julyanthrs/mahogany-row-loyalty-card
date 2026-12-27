@@ -1,10 +1,8 @@
 import { isLook } from '../public/js/looks.js';
 import test from 'node:test';
-import os from 'node:os';
-import path from 'node:path';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { openDb } from '../src/db.js';
+import { localDb } from '../scripts/local-db.js';
+import { restore } from '../src/backup.js';
 import { createApp, phone } from '../src/app.js';
 
 const HOUR = 3600e3;
@@ -14,11 +12,11 @@ const PW = 'rally-all-day';
 const MON_3PM = Date.parse('2027-01-04T15:00:00+08:00');
 
 async function world(t, start = MON_3PM) {
-  const db = openDb(':memory:');
+  const db = await localDb();
   const w = { db, now: start };
   const server = createApp({ db, clock: () => w.now, setupCode: 'CODE1234' }).listen(0);
   await new Promise((r) => server.once('listening', r));
-  t.after(() => { server.closeAllConnections(); server.close(); db.close(); });
+  t.after(async () => { server.closeAllConnections(); server.close(); await db.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   w.base = base;
   w.client = () => {
@@ -376,13 +374,18 @@ test('a backup is a complete copy that opens on its own', async (t) => {
   await w.join('Ana Reyes');
   assert.equal((await w.staff.get('/api/owner/backup')).status, 403);
   const res = await fetch(`${w.base}/api/owner/backup`, { headers: { cookie: Object.entries(w.owner.jar).map((c) => c.join('=')).join('; ') } });
-  assert.match(res.headers.get('content-disposition'), /mahogany-backup-2027-01-04\.db/);
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'court-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, 'copy.db'), Buffer.from(await res.arrayBuffer()));
-  const copy = openDb(path.join(dir, 'copy.db'));
-  assert.equal(copy.get('SELECT name FROM members').name, 'Ana Reyes');
-  copy.close();
+  assert.match(res.headers.get('content-disposition'), /mahogany-backup-2027-01-04\.json/);
+  const backup = await res.json();
+  const copy = await localDb();
+  t.after(() => copy.close());
+  await restore(copy, backup);
+  assert.equal((await copy.get('SELECT name FROM members')).name, 'Ana Reyes');
+  assert.equal(copy.getKey('business').business_name, 'Rally', 'settings come back too');
+  for (const table of Object.keys(backup.tables)) {
+    assert.deepEqual(await copy.all(`SELECT * FROM ${table} ORDER BY 1, 2`), await w.db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), table);
+  }
+  await copy.run("INSERT INTO staff (name, pin, created_at) VALUES ('After restore', 'x', 0)"); // new ids carry on after the old ones
+  await assert.rejects(restore(copy, backup), /already has data/);
 });
 
 test('reports: who comes most, and which regulars stopped coming', async (t) => {
@@ -401,7 +404,7 @@ test('dashboard finds the empty weekday mornings', async (t) => {
   const w = await world(t);
   assert.equal((await w.owner.get('/api/owner/dashboard')).data.quiet, null);
   for (let d = 1; d <= 28; d++) for (let h = 12; h < 21; h++) for (const c of [1, 2, 3]) {
-    w.db.run('INSERT INTO bookings (court, date, hour, guest_name, created_at) VALUES (?,?,?,?,?)', c, new Date(Date.parse('2027-01-04') - d * DAY).toISOString().slice(0, 10), h, 'x', 0);
+    await w.db.run('INSERT INTO bookings (court, date, hour, guest_name, created_at) VALUES (?,?,?,?,?)', c, new Date(Date.parse('2027-01-04') - d * DAY).toISOString().slice(0, 10), h, 'x', 0);
   }
   const { quiet, chart } = (await w.owner.get('/api/owner/dashboard?week=2026-12-30')).data;
   assert.deepEqual([quiet.start_hour, quiet.end_hour, quiet.days.length], [6, 12, 5]);
@@ -437,7 +440,7 @@ test('one number, one account, however it is typed', async (t) => {
   assert.equal((await other.post('/api/join', { ...card, phone: '0917 000 100' })).status, 400, 'a digit short is a typo, not a new number');
   const race = await Promise.all([1, 2, 3].map(() => w.client().post('/api/join', { ...card, phone: '0918 555 0000' })));
   assert.deepEqual(race.map((r) => r.status).sort(), [201, 409, 409]);
-  assert.equal(w.db.get('SELECT COUNT(*) n FROM members').n, 2);
+  assert.equal((await w.db.get('SELECT COUNT(*) n FROM members')).n, 2);
   for (const bad of [{ consent: false }, { password: 'short' }, { password: '09185550001' }, { password: 'Password' }, { password: undefined }]) {
     assert.equal((await other.post('/api/join', { ...card, phone: '0918 555 0001', ...bad })).status, 400, JSON.stringify(bad));
   }
@@ -556,7 +559,7 @@ test('deleting your account frees your courts and your places in games', async (
   const book = async (c, hour) => { const r = await c.post('/api/bookings', { court: 1, date, hour }); assert.ok(r.status < 300, JSON.stringify(r.data)); return (await c.me()).bookings.find((b) => b.hour === hour).id; };
   const bens = await book(ben, 10);
   await book(ana, 12);
-  w.db.run("INSERT INTO bookings (court, date, hour, member_id, created_at) VALUES (1, '2020-01-01', 9, ?, 0)", ana.id);
+  await w.db.run("INSERT INTO bookings (court, date, hour, member_id, created_at) VALUES (1, '2020-01-01', 9, ?, 0)", ana.id);
   await ben.post(`/api/bookings/${bens}/find-player`, { needed: 1 });
   const game = (await ana.get('/api/group')).data.posts.find((p) => p.kind === 'player');
   assert.equal((await ana.post(`/api/group/${game.id}/join`)).data.full, true);
@@ -572,8 +575,8 @@ test('deleting your account frees your courts and your places in games', async (
   const again = (await ben.get('/api/group')).data.posts.find((p) => p.id === game.id);
   assert.deepEqual([again.status, again.joined.length], ['open', 0], 'Ben’s game is open again');
   await book(ben, 12); // Ana's old slot
-  assert.deepEqual({ ...w.db.get("SELECT member_id, guest_name FROM bookings WHERE date = '2020-01-01'") }, { member_id: null, guest_name: 'Past player' });
-  assert.equal(w.db.get('SELECT COUNT(*) n FROM bookings WHERE member_id = ?', ana.id).n, 0);
+  assert.deepEqual({ ...(await w.db.get("SELECT member_id, guest_name FROM bookings WHERE date = '2020-01-01'")) }, { member_id: null, guest_name: 'Past player' });
+  assert.equal((await w.db.get('SELECT COUNT(*) n FROM bookings WHERE member_id = ?', ana.id)).n, 0);
 });
 
 test('settings change the card, and an open card updates live', async (t) => {
@@ -598,4 +601,110 @@ test('phone numbers are stored one way', () => {
   for (const p of ['0917 123 4567', '+63 917 123 4567', '9171234567', '639171234567', '+63 (0) 917 123 4567']) assert.equal(phone(p), '639171234567');
   assert.equal(phone('+1 415 555 0100'), '14155550100');
   for (const p of ['123', '0917 123 456', '0917 123 45678', '02 8123 4567', '']) assert.throws(() => phone(p), p);
+});
+
+test('two people take the same slot at once: one wins and one booking is stored', async (t) => {
+  const w = await world(t);
+  const slot = { court: 4, date: '2027-01-05', hour: 17 };
+  const both = await Promise.all([
+    w.staff.post('/api/staff/bookings', { ...slot, name: 'First' }),
+    w.owner.post('/api/staff/bookings', { ...slot, name: 'Second' }),
+  ]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  assert.equal((await w.db.get("SELECT COUNT(*) n FROM bookings WHERE court = 4 AND status = 'active'")).n, 1);
+});
+
+test('a reward redeemed twice at once is given once and logged once', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana');
+  for (let i = 0; i < 5; i++) { await ana.stamp(); w.now += DAY; }
+  const { id } = (await ana.me()).card.rewards[0];
+  const both = await Promise.all([w.staff, w.owner].map((who) => who.post(`/api/staff/rewards/${id}/redeem`)));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await w.db.get("SELECT COUNT(*) n FROM activity WHERE what LIKE 'Gave a reward%'")).n, 1);
+});
+
+test('a transaction that fails leaves nothing behind', async (t) => {
+  const w = await world(t);
+  await assert.rejects(w.db.tx(async (tx) => {
+    await tx.run("INSERT INTO staff (name, pin, created_at) VALUES ('Ghost', 'x', 0)");
+    throw new Error('stop');
+  }), /stop/);
+  assert.equal((await w.db.get('SELECT COUNT(*) n FROM staff')).n, 0);
+  // and through a route: the second hour is taken, so the first one isn't kept either
+  await w.staff.post('/api/staff/bookings', { court: 1, date: '2027-01-05', hour: 10, name: 'A' });
+  assert.equal((await w.staff.post('/api/staff/bookings', { court: 1, date: '2027-01-05', hour: 9, hours: 2, name: 'B' })).status, 409);
+  assert.equal((await w.db.get('SELECT COUNT(*) n FROM bookings')).n, 1);
+});
+
+test('every app table has RLS on, no policies, and nothing anon can touch', async (t) => {
+  const w = await world(t);
+  const tables = await w.db.all("SELECT c.relname AS name, c.relrowsecurity AS rls FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' ORDER BY 1");
+  assert.deepEqual(tables.map((x) => x.name), ['activity', 'bookings', 'joins', 'members', 'posts', 'promos', 'push_subs', 'resets', 'rewards', 'sessions', 'settings', 'staff', 'todos', 'visits']);
+  assert.ok(tables.every((x) => x.rls), 'RLS is on everywhere');
+  assert.deepEqual((await w.db.all("SELECT tablename FROM pg_policies WHERE schemaname = 'public'")).map((p) => p.tablename), ['todos']);
+  for (const role of ['anon', 'authenticated']) {
+    for (const { name } of tables.filter((x) => x.name !== 'todos')) {
+      for (const can of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+        assert.equal((await w.db.get('SELECT has_table_privilege(?, ?, ?) AS ok', role, name, can)).ok, false, `${role} ${can} ${name}`);
+      }
+    }
+    const seqs = await w.db.all("SELECT relname AS name FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'S'");
+    for (const { name } of seqs) assert.equal((await w.db.get('SELECT has_sequence_privilege(?, ?::regclass, \'USAGE\') AS ok', role, name)).ok, false, `${role} ${name}`);
+  }
+  await w.db.pglite.exec('SET ROLE anon');
+  await assert.rejects(w.db.all('SELECT * FROM members'), /permission denied/);
+  assert.equal((await w.db.all('SELECT title FROM todos')).length, 1);
+  await assert.rejects(w.db.run("INSERT INTO todos (title) VALUES ('x')"), /permission denied/);
+  await w.db.pglite.exec('RESET ROLE');
+});
+
+test('ids and text that Postgres would choke on are a clean “not found”, not a crash', async (t) => {
+  const w = await world(t);
+  const ana = await w.join('Ana');
+  for (const url of ['/api/staff/members/abc', '/api/staff/members/1.5', '/api/staff/members/99999999999999999999', '/api/staff/code/%00']) {
+    assert.equal((await w.staff.get(url)).status, 404, url);
+  }
+  assert.equal((await w.staff.post('/api/staff/rewards/abc/redeem')).status, 409);
+  assert.equal((await w.staff.post('/api/staff/blocks/abc/open')).status, 404);
+  assert.equal((await ana.post('/api/bookings/abc/cancel')).status, 404);
+  assert.equal((await ana.post('/api/me/name', { name: 'A\u0000na' })).status, 200);
+});
+
+test('a card deleted while its owner is mid-action gives a clean answer, not a crash', async (t) => {
+  const w = await world(t);
+  // Deletes the card just as the action's transaction is about to start.
+  const vanish = (id) => {
+    const tx = w.db.tx;
+    w.db.tx = async (fn) => { w.db.tx = tx; await w.db.run('DELETE FROM members WHERE id = ?', id); return tx(fn); };
+  };
+  const host = await w.join('Host');
+  await host.stamp();
+  await host.post('/api/bookings', { court: 1, date: '2027-01-05', hour: 18 });
+  await host.post(`/api/bookings/${(await host.me()).bookings[0].id}/find-player`, { needed: 1 });
+  const post = (await host.get('/api/group')).data.posts[0];
+  for (const [name, action, want] of [
+    ['join', (c) => c.post(`/api/group/${post.id}/join`), 401],
+    ['group post', (c) => c.post('/api/group', { body: 'hi' }), 401],
+    ['staff booking', (c) => w.staff.post('/api/staff/bookings', { court: 2, date: '2027-01-05', hour: 9, member_id: c.id }), 404],
+    ['reset code', (c) => w.staff.post(`/api/staff/members/${c.id}/reset`), 404],
+  ]) {
+    const c = await w.join(name);
+    await c.stamp();
+    vanish(c.id);
+    assert.equal((await action(c)).status, want, name);
+  }
+  // Deleted just after the booking is saved, before the activity line is written.
+  const late = await w.join('Late');
+  const tx = w.db.tx;
+  w.db.tx = async (fn) => { w.db.tx = tx; const out = await tx(fn); await w.db.run('DELETE FROM members WHERE id = ?', late.id); return out; };
+  assert.equal((await w.staff.post('/api/staff/bookings', { court: 3, date: '2027-01-05', hour: 9, member_id: late.id })).status, 201);
+});
+
+test('two people can’t end up with the same PIN, even when saved at once', async (t) => {
+  const w = await world(t);
+  const add = (name) => w.owner.post('/api/owner/team', { name, pin: '731904' });
+  assert.deepEqual((await Promise.all([add('Bea'), add('Carlo')])).map((r) => r.status).sort(), [201, 409]);
+  const both = await Promise.all([w.owner.post('/api/owner/pin', { pin: '640271' }), w.owner.post('/api/owner/team', { name: 'Dino', pin: '640271' })]);
+  assert.equal(both.filter((r) => r.status === 409).length, 1, 'the shared PIN counts too');
 });

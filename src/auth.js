@@ -20,14 +20,14 @@ export async function checkSecret(secret, stored) {
 }
 
 const DAY = 864e5;
-export function startSession(db, role, memberId, now, { staff = null, device = null, agent = null } = {}) {
+export async function startSession(db, role, memberId, now, { staff = null, device = null, agent = null } = {}) {
   const t = token();
   const ttl = role === 'member' ? 400 * DAY : role === 'owner' ? 7 * DAY : 30 * DAY;
-  db.run('DELETE FROM sessions WHERE expires_at < ?', now);
-  db.run('INSERT INTO sessions (token_hash, role, member_id, expires_at, staff_id, device, agent, created_at, seen_at) VALUES (?,?,?,?,?,?,?,?,?)', sha(t), role, memberId, now + ttl, staff, device, agent, now, now);
+  await db.run('DELETE FROM sessions WHERE expires_at < ?', now);
+  await db.run('INSERT INTO sessions (token_hash, role, member_id, expires_at, staff_id, device, agent, created_at, seen_at) VALUES (?,?,?,?,?,?,?,?,?)', sha(t), role, memberId, now + ttl, staff, device, agent, now, now);
   return { token: t, ttl };
 }
-export function readSession(db, t, now) {
+export async function readSession(db, t, now) {
   return t ? db.get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', sha(t), now) : undefined;
 }
 

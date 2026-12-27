@@ -12,10 +12,29 @@ A digital stamp card, court bookings and players' group for Mahogany Row, a pick
 
     npm run demo
 
-It uses made-up customers and its own separate data, and starts fresh every time. The links are printed
+It uses made-up customers in a throwaway database held in memory, never your Supabase project, and starts
+fresh every time. The links are printed
 when it starts. The demo log-ins are at the top of `scripts/demo.js`.
 
-## Start the real one
+## Set up the real one
+
+The data lives in a [Supabase](https://supabase.com) Postgres database.
+
+1. `npm install`
+2. Copy `.env.example` to `.env` and put your database password after `PGPASSWORD=`. For a different
+   project, change the other values too (they're under **Connect** in the Supabase dashboard; use the
+   **Session pooler** ones). Never commit `.env`.
+3. Create the tables, once, and again whenever a new file appears in `supabase/migrations`:
+
+       npx supabase login
+       npx supabase link --project-ref mrltwatjgpeskjospcwu
+       npx supabase db push
+
+4. `npm run check` confirms the connection and that the public key can't read customers.
+
+**SQLite data from the earlier version is not copied over.** The new database starts empty.
+
+## Start it
 
     npm start
 
@@ -49,19 +68,33 @@ when it starts. The demo log-ins are at the top of `scripts/demo.js`.
 ## Before customers can use it
 
 Phones can't reach `localhost`. The app needs to run on an always-on host with a **https** address. The camera
-scanner, "Add to phone" and notifications only work over https. Any host that runs Node.js 22.13 or newer and
-keeps files on a permanent disk will do.
+scanner, "Add to phone" and notifications only work over https. Any host that runs Node.js 22.13 or newer will
+do. It needs no permanent disk, because nothing is stored on the host. It must be **one** always-running copy of
+the app (not serverless functions): live card updates, log-in limits and settings are kept in its memory. If you
+change the `settings` table by hand in Supabase, restart the app.
 
 | Setting | Meaning |
 |---|---|
 | `PORT` | Port to listen on (default 3000) |
-| `DATA_DIR` | Folder for the database. Must be on a permanent disk. Default: `.mahogany-loyalty-card` in your user folder |
+| `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` | Where the database is (Supabase session pooler) |
+| `PGPASSWORD` | The database password. Secret |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Only used by `npm run check`. Not secret |
 | `TRUST_PROXY=1` | Set this when the host handles https in front of the app (most do), and only then |
 | `PUSH_CONTACT` | `mailto:` address that notification services can contact. Set your own |
 
-**Back up** from **Settings > Security**. It's safe while the app is running. To use a backup, stop the app
-and put the file in the data folder as `loyalty.db`.
-Don't put the data folder inside OneDrive or Dropbox: syncing a live database can damage it.
+On a host, set these in its settings page instead of using a `.env` file.
+
+**Back up** from **Settings > Security**. It's safe while the app is running, and it's one JSON file with every
+row. It holds customer details, password hashes and keys, so keep it private.
+
+**To restore**, into a new, empty database only (it refuses if there's data already):
+
+1. Create a new Supabase project, point `.env` at it, and run the three commands in step 3 of the setup
+   (with the new project's ref).
+2. Stop the app, then run `npm run restore -- path/to/mahogany-backup-YYYY-MM-DD.json`.
+3. `npm start` again.
+
+Supabase's free plan pauses a project that hasn't been used for about a week. Open the dashboard to wake it.
 
 ## Good to know
 
@@ -87,6 +120,9 @@ Don't put the data folder inside OneDrive or Dropbox: syncing a live database ca
 ## Tests
 
     npm test
+
+They run on an in-process Postgres (PGlite) with the same migration files, and never connect to Supabase.
+It has a single connection, so it can't show two database connections racing each other.
 
 ## The clay pictures
 
